@@ -397,14 +397,14 @@ function renderCalendarSubscriptions() {
 }
 
 // 统一的「二次确认」按钮样式（删除 / 清空屏蔽 / 取消编辑共用）：
-// 默认态描边红字 → 鼠标悬浮浅红底 → 二次确认态实心红底白字
+// 默认态灰色图标 → hover 变红；二次确认态仅图标变红（纯图标，无边框/实心底）
 function _confirmBtnClass(isConfirming) {
     return isConfirming
-        ? 'tone-solid-red'
-        : 'tone-outline-red';
+        ? 'text-red-500'
+        : 'text-theme-muted hover:text-red-500';
 }
 
-// 统一的删除按钮样式（与清单 deleteListInput 一致：默认红边框红字+浅红悬浮；二次确认实心红底白字；图标始终 fa-trash）
+// 统一的删除按钮样式（与清单 deleteListInput 一致：默认灰图标，二次确认仅变红；图标始终 fa-trash）
 function _delBtnClass(isConfirming) {
     return _confirmBtnClass(isConfirming);
 }
@@ -435,8 +435,8 @@ function _renderSubCard(sub, isDraft) {
             <div class="flex items-center gap-2">
                 <input type="color" value="${hex}" data-edit-color class="w-8 h-8 rounded cursor-pointer flex-shrink-0 border border-theme" title="订阅标识色">
                 <input type="text" value="${escapeHtml(sub.name || '')}" placeholder="订阅名称" data-edit-name class="flex-1 min-w-0 px-2 py-1.5 border border-theme rounded-lg bg-theme-primary text-theme-primary text-sm" onkeydown="${keyHandler}">
-                <button onclick="${saveCall}" class="flex items-center justify-center w-8 h-8 rounded-lg bg-accent text-white hover:bg-accent-hover transition" title="保存"><i class="fas fa-check text-sm"></i></button>
-                <button onclick="requestCancelCalendarSubEdit('${cancelKey}')" class="flex items-center justify-center w-8 h-8 rounded-lg ${_confirmBtnClass(isCancelConfirming)} transition" title="${isCancelConfirming ? '再次点击确认取消' : '取消'}"><i class="fas fa-times text-sm"></i></button>
+                <button onclick="${saveCall}" class="flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition" title="保存"><i class="fas fa-check text-sm"></i></button>
+                <button onclick="requestCancelCalendarSubEdit('${cancelKey}')" class="flex items-center justify-center w-8 h-8 ${_confirmBtnClass(isCancelConfirming)} transition" title="${isCancelConfirming ? '再次点击确认取消' : '取消'}"><i class="fas fa-times text-sm"></i></button>
             </div>
             <div class="space-y-1.5 text-xs ml-1">
                 <div class="flex items-center gap-2">
@@ -459,7 +459,7 @@ function _renderSubCard(sub, isDraft) {
         div.ondblclick = () => enterCalendarSubEditMode(sub.id);
         div.title = '双击编辑';
         const blBtn = deletedCount
-            ? `<button onclick="clearCalendarSubscriptionBlacklist('${sub.id}')" class="flex items-center justify-center w-7 h-7 rounded-lg border ${isBlConfirming ? 'tone-solid-amber' : 'tone-outline-amber'} opacity-0 group-hover:opacity-100 transition" title="${isBlConfirming ? '再次点击确认清空' : '清空屏蔽名单'}"><i class="fas fa-broom text-xs"></i></button>`
+            ? `<button onclick="clearCalendarSubscriptionBlacklist('${sub.id}')" class="flex items-center justify-center w-8 h-8 ${isBlConfirming ? 'text-amber-500' : 'text-theme-muted hover:text-amber-500'} opacity-0 group-hover:opacity-100 transition" title="${isBlConfirming ? '再次点击确认清空' : '清空屏蔽名单'}"><i class="fas fa-broom text-sm"></i></button>`
             : '';
         div.innerHTML = `
             <div class="flex items-center gap-2">
@@ -484,8 +484,8 @@ function _renderSubCard(sub, isDraft) {
                     <span class="${deletedCount ? 'text-accent cursor-pointer hover:underline' : 'text-theme-secondary'}" ${deletedCount ? `onclick="showCalendarSyncBlacklist('${sub.id}')" title="点击查看屏蔽的日程"` : ''}>${deletedCount} 条日程</span>
                     <div class="flex-1"></div>
                     ${blBtn}
-                    <button onclick="deleteCalendarSubscription('${sub.id}')" class="flex items-center justify-center w-7 h-7 rounded-lg border ${_delBtnClass(isDelConfirming)} opacity-0 group-hover:opacity-100 transition" title="${isDelConfirming ? '确认删除' : '删除'}">
-                        <i class="fas fa-trash text-xs"></i>
+                    <button onclick="deleteCalendarSubscription('${sub.id}')" class="flex items-center justify-center w-8 h-8 ${_delBtnClass(isDelConfirming)} opacity-0 group-hover:opacity-100 transition" title="${isDelConfirming ? '确认删除' : '删除'}">
+                        <i class="fas fa-trash text-sm"></i>
                     </button>
                 </div>
             </div>

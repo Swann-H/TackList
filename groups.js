@@ -401,11 +401,11 @@ function closeGroupDrawer() {
 
 // 抽屉与联系人配置面板内嵌区共用的行渲染
 // 注意：内联事件属性一律用转义单引号嵌入参数（双引号会截断 HTML 属性）
-// 操作按钮样式对齐任务模板编辑界面（taskTemplates.js）：w-8 h-8 圆角方钮 + tone-outline-* 描边
+// 操作按钮样式对齐任务模板编辑界面（taskTemplates.js）：w-8 纯图标 + 图标色表达状态
 function groupManagerRowsHtml(kind) {
     const defs = getGroupDefs(kind);
-    const actCls = 'w-8 h-8 rounded-lg flex items-center justify-center transition flex-shrink-0';
-    const sortCls = actCls + ' tone-outline-sky';
+    const actCls = 'w-8 h-8 flex items-center justify-center transition flex-shrink-0';
+    const sortCls = actCls + ' text-theme-muted hover:text-theme-primary';
     const rows = defs.map(function (g, i) {
         if (!g) return '';
         const renaming = _groupRenameId === g.id;
@@ -418,7 +418,7 @@ function groupManagerRowsHtml(kind) {
             : '<input type="text" class="people-field-row-label" value="' + escapeHtml(g.name || '') + '" maxlength="20" autocomplete="off" ' +
                   'onchange="renameGroup(\'' + kind + '\',\'' + g.id + '\',this.value)">';
         const confirming = _groupDeleteConfirmId === g.id;
-        const deleteCls = actCls + (confirming ? ' tone-solid-red' : ' tone-outline-red');
+        const deleteCls = actCls + (confirming ? ' text-red-500' : ' text-theme-muted hover:text-red-500');
         return '<div class="group-cfg-row relative flex items-center gap-2 py-2 px-2 rounded-lg hover:bg-theme-tertiary transition" data-gid="' + g.id + '" onpointerdown="groupCfgPointerDown(event,\'' + kind + '\',\'' + g.id + '\')">' +
             nameHtml +
             '<button type="button" onclick="moveGroup(\'' + kind + '\',\'' + g.id + '\',-1)" class="' + sortCls + (i === 0 ? ' opacity-30 pointer-events-none' : '') + '" title="上移"><i class="fas fa-arrow-up text-sm"></i></button>' +
@@ -490,7 +490,7 @@ function startRenameGroup(kind, groupId) {
 
 // 标题栏入口按钮：与搜索/新建/返回同风格的圆形按钮
 function groupManagerButtonHtml(kind) {
-    return '<button type="button" onclick="openGroupDrawer(\'' + kind + '\')" class="w-10 h-10 rounded-full border-2 border-teal-500 text-teal-500 flex items-center justify-center hover:bg-teal-500 hover:text-white transition" title="分组管理"><i class="fas fa-folder-tree"></i></button>';
+    return '<button type="button" onclick="openGroupDrawer(\'' + kind + '\')" class="w-10 h-10 rounded-full border-2 border-teal-500 text-teal-500 flex items-center justify-center hover:bg-teal-500 hover:text-white active:bg-teal-600 active:scale-95 transition" title="分组管理"><i class="fas fa-folder-tree"></i></button>';
 }
 
 /* ==================== 分组行长按拖拽排序（与看板分组配置同一套指针事件方案） ==================== */

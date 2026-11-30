@@ -214,19 +214,19 @@ function renderPeopleView(container) {
     const total = (settings.people || []).length;
     const isMobile = typeof isMobileView === 'function' && isMobileView();
     const searchBtnClass = peopleSearchVisible
-        ? 'bg-cyan-500 text-white'
-        : 'border-2 border-cyan-500 text-cyan-500 hover:bg-cyan-500 hover:text-white';
+        ? 'bg-cyan-500 text-white active:bg-cyan-600 active:scale-95'
+        : 'border-2 border-cyan-500 text-cyan-500 hover:bg-cyan-500 hover:text-white active:bg-cyan-600 active:scale-95';
     // 批量管理按钮与主视图同范式（index.html #batch-select-btn）：fa-list 图标 + 青色描边圆形；
     // 激活态沿用同排搜索按钮的「青色实底」口径
     const batchBtnClass = peopleBatchMode
-        ? 'bg-cyan-500 text-white'
-        : 'border-2 border-cyan-500 text-cyan-500 hover:bg-cyan-500 hover:text-white';
+        ? 'bg-cyan-500 text-white active:bg-cyan-600 active:scale-95'
+        : 'border-2 border-cyan-500 text-cyan-500 hover:bg-cyan-500 hover:text-white active:bg-cyan-600 active:scale-95';
     const countBadge = '<span id="people-page-count" class="text-xs font-normal text-theme-muted whitespace-nowrap self-end mb-1 leading-none ' + (total ? '' : 'hidden') + '">' + total + '</span>';
     const buttons = '<div class="flex items-center gap-3 flex-shrink-0">' +
         '<button type="button" onclick="togglePeopleSearch()" class="w-10 h-10 rounded-full flex items-center justify-center transition ' + searchBtnClass + '" title="' + (peopleSearchVisible ? '隐藏搜索' : '搜索') + '"><i class="fas fa-search"></i></button>' +
         '<button type="button" onclick="togglePeopleBatchMode()" class="w-10 h-10 rounded-full flex items-center justify-center transition ' + batchBtnClass + '" title="' + (peopleBatchMode ? '退出批量管理' : '批量管理') + '"><i class="fas fa-list"></i></button>' +
-        '<button type="button" onclick="togglePeopleFieldConfig()" id="people-field-config-btn" class="w-10 h-10 rounded-full border-2 border-indigo-500 text-indigo-500 flex items-center justify-center hover:bg-indigo-500 hover:text-white transition" title="联系人配置"><i class="fas fa-sliders-h"></i></button>' +
-        '<button type="button" onclick="onPeoplePlusClick(this)" class="w-10 h-10 rounded-full border-2 border-purple-500 text-purple-500 flex items-center justify-center hover:bg-purple-500 hover:text-white transition" title="新增联系人"><i class="fas fa-plus"></i></button>' +
+        '<button type="button" onclick="togglePeopleFieldConfig()" id="people-field-config-btn" class="w-10 h-10 rounded-full border-2 border-indigo-500 text-indigo-500 flex items-center justify-center hover:bg-indigo-500 hover:text-white active:bg-indigo-600 active:scale-95 transition" title="联系人配置"><i class="fas fa-sliders-h"></i></button>' +
+        '<button type="button" onclick="onPeoplePlusClick(this)" class="w-10 h-10 rounded-full border-2 border-purple-500 text-purple-500 flex items-center justify-center hover:bg-purple-500 hover:text-white active:bg-purple-600 active:scale-95 transition" title="新增联系人"><i class="fas fa-plus"></i></button>' +
         '<button type="button" onclick="closePeopleView()" class="w-10 h-10 rounded-full border-2 border-slate-400 text-slate-500 flex items-center justify-center hover:bg-slate-400 hover:text-white active:bg-slate-500 active:scale-95 transition" title="返回"><i class="fas fa-arrow-left"></i></button>' +
     '</div>';
     const header = isMobile
@@ -261,7 +261,15 @@ function renderPeopleView(container) {
     renderPeopleList();
     // 悬浮编辑卡随滚动/尺寸变化重新收敛到可视区（见 _peopleFitForm）
     const peopleScroller = document.getElementById('people-page-scroll');
-    if (peopleScroller) peopleScroller.addEventListener('scroll', _peopleScheduleFit, { passive: true });
+    if (peopleScroller) {
+        peopleScroller.addEventListener('scroll', _peopleScheduleFit, { passive: true });
+        // 页底「使用说明」与卡片右缘对齐：补偿滚动条占位（#people-page-scroll 的 gutter 已常驻）
+        const helpFooter = container.querySelector('.person-help-footer');
+        if (helpFooter) {
+            const sbw = Math.max(0, peopleScroller.offsetWidth - peopleScroller.clientWidth);
+            helpFooter.style.paddingRight = (16 + sbw) + 'px';
+        }
+    }
     if (peopleSearchVisible) {
         _syncSearchClearBtn(document.getElementById('people-search-input'));
         setTimeout(function () {
@@ -619,7 +627,7 @@ function renderPeopleList() {
                     '<span class="text-xs text-theme-muted flex-shrink-0">' + sec.items.length + '</span>' +
                 '</div>' +
                 (sec.isDefault || isAuto ? '' :
-                    '<button type="button" onclick="event.stopPropagation();startAddPerson(\'' + sec.id + '\')" class="w-7 h-7 rounded-lg flex items-center justify-center text-theme-muted hover:bg-theme-tertiary hover:text-accent flex-shrink-0" title="新建到此分组"><i class="fas fa-plus text-xs"></i></button>') +
+                    '<button type="button" onclick="event.stopPropagation();startAddPerson(\'' + sec.id + '\')" class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-accent transition flex-shrink-0" title="新建到此分组"><i class="fas fa-plus text-sm"></i></button>') +
             '</div>';
             secHtml += head;
             if (!collapsed) {
@@ -995,7 +1003,7 @@ function renderPersonCard(p) {
     const count = countPersonMentions(p.id);
     const filtered = currentPersonId === p.id;
     return '<div class="person-card-item person-card-view hover:bg-theme-tertiary transition' + (p.archived ? ' opacity-60' : '') + (filtered ? ' person-card-filtered' : '') + '" data-pid="' + p.id + '" ondblclick="_onPersonCardDblClick(event,\'' + p.id + '\')">' +
-        '<button type="button" class="person-card-edit-btn" onclick="startEditPerson(\'' + p.id + '\')" title="编辑"><i class="fas fa-edit"></i></button>' +
+        '<button type="button" class="person-card-edit-btn" onclick="startEditPerson(\'' + p.id + '\')" title="编辑"><i class="fas fa-pen"></i></button>' +
         '<div class="flex items-start gap-2.5">' +
             '<button type="button" class="person-card-avatar-btn" onclick="quickUploadPersonAvatar(\'' + p.id + '\')" title="点击更换头像">' +
                 renderPersonAvatarHtml(p, 'w-10 h-10', 'text-sm') +
@@ -1238,19 +1246,19 @@ function renderPersonForm(p) {
         '</div>' +
         '<button type="button" onclick="addPersonFieldRow()" class="person-add-field"><i class="fas fa-plus"></i>添加信息</button>' +
         '<datalist id="people-field-suggestions">' + _PERSON_FIELD_SUGGESTIONS.map(function (s) { return '<option value="' + s + '"></option>'; }).join('') + '</datalist>' +
-        // 底部操作行：左组合并/归档/删除（仅编辑已有联系人），右组保存/取消；统一 w-8 描边方钮
+        // 底部操作行：左组合并/归档/删除（仅编辑已有联系人），右组保存/取消；统一 w-8 纯图标钮
         '<div class="flex items-center justify-between gap-2 mt-2.5">' +
             (isNew ? '<span></span>' :
                 '<div class="flex items-center gap-2">' +
-                    '<button type="button" id="people-form-merge-btn" onclick="openPersonMergePicker(\'' + p.id + '\', this)" class="flex items-center justify-center w-8 h-8 rounded-lg border border-orange-500 text-orange-500 hover:bg-orange-50 transition" title="合并联系人…"><i class="fas fa-code-merge text-sm"></i></button>' +
-                    '<button type="button" id="people-form-archive-btn" onclick="requestArchivePersonFromForm(\'' + p.id + '\')" class="flex items-center justify-center w-8 h-8 rounded-lg border border-amber-500 text-amber-500 hover:bg-amber-50 transition" title="' + (p.archived ? '取消归档' : '归档') + '"><i class="fas ' + (p.archived ? 'fa-rotate-left' : 'fa-archive') + ' text-sm"></i></button>' +
+                    '<button type="button" id="people-form-merge-btn" onclick="openPersonMergePicker(\'' + p.id + '\', this)" class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-orange-500 transition" title="合并联系人…"><i class="fas fa-code-merge text-sm"></i></button>' +
+                    '<button type="button" id="people-form-archive-btn" onclick="requestArchivePersonFromForm(\'' + p.id + '\')" class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-amber-500 transition" title="' + (p.archived ? '取消归档' : '归档') + '"><i class="fas ' + (p.archived ? 'fa-rotate-left' : 'fa-archive') + ' text-sm"></i></button>' +
                     '<button type="button" id="people-form-delete-btn" onclick="confirmDeletePerson(\'' + p.id + '\', true)" class="' + (peopleDeleteConfirming === p.id
-                        ? 'flex items-center justify-center w-8 h-8 rounded-lg bg-red-600 text-white border border-red-600 transition'
-                        : 'flex items-center justify-center w-8 h-8 rounded-lg border border-red-500 text-red-500 hover:bg-red-50 transition') + '" title="' + (peopleDeleteConfirming === p.id ? '再次点击确认删除' : '删除') + '"><i class="fas fa-trash text-sm"></i></button>' +
+                        ? 'flex items-center justify-center w-8 h-8 text-red-500 transition'
+                        : 'flex items-center justify-center w-8 h-8 text-theme-muted hover:text-red-500 transition') + '" title="' + (peopleDeleteConfirming === p.id ? '再次点击确认删除' : '删除') + '"><i class="fas fa-trash text-sm"></i></button>' +
                 '</div>') +
             '<div class="flex items-center gap-2">' +
-                '<button type="button" onclick="savePersonForm()" class="flex items-center justify-center w-8 h-8 rounded-lg border border-green-500 text-green-500 hover:bg-green-500 hover:text-white transition" title="保存"><i class="fas fa-check text-sm"></i></button>' +
-                '<button type="button" onclick="cancelPersonForm()" class="flex items-center justify-center w-8 h-8 rounded-lg border border-theme text-theme-secondary hover:bg-theme-primary transition" title="取消"><i class="fas fa-times text-sm"></i></button>' +
+                '<button type="button" onclick="savePersonForm()" class="flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition" title="保存"><i class="fas fa-check text-sm"></i></button>' +
+                '<button type="button" onclick="cancelPersonForm()" class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="取消"><i class="fas fa-times text-sm"></i></button>' +
             '</div>' +
         '</div>' +
     '</div>' +
@@ -1943,8 +1951,8 @@ function _syncPersonFormDeleteBtn(id) {
     if (!btn) return;
     const confirming = peopleDeleteConfirming === id;
     btn.className = confirming
-        ? 'flex items-center justify-center w-8 h-8 rounded-lg bg-red-600 text-white border border-red-600 transition'
-        : 'flex items-center justify-center w-8 h-8 rounded-lg border border-red-500 text-red-500 hover:bg-red-50 transition';
+        ? 'flex items-center justify-center w-8 h-8 text-red-500 transition'
+        : 'flex items-center justify-center w-8 h-8 text-theme-muted hover:text-red-500 transition';
     btn.title = confirming ? '再次点击确认删除' : '删除';
 }
 
@@ -2325,8 +2333,8 @@ function openPersonCard(personId, anchorEl) {
             _personMentionLineHtml(person, false) +
         '</div>' +
         '<div class="flex items-center gap-0.5 flex-shrink-0">' +
-            '<button type="button" onclick="editPersonFromCard(\'' + personId + '\')" class="w-7 h-7 rounded-lg flex items-center justify-center text-theme-muted hover:bg-theme-tertiary transition"><i class="fas fa-pen text-xs"></i></button>' +
-            '<button type="button" onclick="closePersonCard()" class="w-7 h-7 rounded-lg flex items-center justify-center text-theme-muted hover:bg-theme-tertiary transition"><i class="fas fa-xmark text-xs"></i></button>' +
+            '<button type="button" onclick="editPersonFromCard(\'' + personId + '\')" class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-theme-primary transition"><i class="fas fa-pen text-sm"></i></button>' +
+            '<button type="button" onclick="closePersonCard()" class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-theme-primary transition"><i class="fas fa-xmark text-sm"></i></button>' +
         '</div>' +
     '</div>';
 
@@ -2804,14 +2812,14 @@ function renderPeopleFieldTemplateList() {
         return;
     }
     // 行样式与「列表分组」自定义分组行（groupManagerRowsHtml/group-cfg-row）统一：
-    // 透明底 + 行 hover；操作钮 w-8 h-8 tone-outline-* 描边，上/下移箭头 + 删除 trash 图标；
-    // 删除二次确认与分组行同款：首次点击变红色实底（tone-solid-red），3 秒未确认自动复原
+    // 透明底 + 行 hover；操作钮 w-8 纯图标，上/下移箭头 + 删除 trash 图标；
+    // 删除二次确认与分组行同款：首次点击仅图标变红，3 秒未确认自动复原
     const btnCls = 'people-field-row-btn';
-    const sortCls = btnCls + ' tone-outline-sky';
+    const sortCls = btnCls + ' text-theme-muted hover:text-theme-primary';
     wrap.innerHTML = list.map(function (f, i) {
         const isBuiltin = !!f.builtin;
         const confirming = _peopleFieldDelConfirmIdx === i;
-        const delCls = btnCls + (confirming ? ' tone-solid-red' : ' tone-outline-red');
+        const delCls = btnCls + (confirming ? ' text-red-500' : ' text-theme-muted hover:text-red-500');
         const nameCell = isBuiltin
             ? '<span class="people-field-row-fixed">' + escapeHtml(f.label) +
                   '<span class="people-field-row-tag">内置</span></span>'
@@ -3042,7 +3050,7 @@ function renderPeopleBatchBar() {
         '<button type="button" onclick="peopleBatchArchive(true)" class="' + btn + '" title="归档所选">归档</button>' +
         '<button type="button" onclick="peopleBatchArchive(false)" class="' + btn + '" title="取消归档所选">取消归档</button>' +
         '<select id="people-batch-group" onchange="peopleBatchMoveGroup(this.value)" class="h-8 px-2 rounded-lg border border-theme bg-theme-secondary text-sm text-theme-secondary focus:outline-none focus:border-accent">' + groupOpts.join('') + '</select>' +
-        '<button type="button" onclick="peopleBatchDelete()" class="px-2.5 h-8 rounded-lg border border-red-500 text-red-500 text-sm hover:bg-red-500 hover:text-white transition whitespace-nowrap">删除</button>' +
+        '<button type="button" onclick="peopleBatchDelete()" class="px-2.5 h-8 rounded-lg tone-outline-red text-sm transition whitespace-nowrap">删除</button>' +
         '<button type="button" onclick="togglePeopleBatchMode()" class="' + btn + '">退出</button>' +
     '</div>';
 }

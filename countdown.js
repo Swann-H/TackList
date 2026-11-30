@@ -855,7 +855,7 @@ function cdCardHtml(it) {
     let rightHtml = '';
     if (it.editable) {
         rightHtml = '<button type="button" onclick="editCountdown(\'' + it.key + '\')" ' +
-            'class="cd-icon-btn cd-edit-btn" title="编辑"><i class="fas fa-edit"></i></button>';
+            'class="cd-icon-btn cd-edit-btn" title="编辑"><i class="fas fa-pen"></i></button>';
     } else if (it.isHoliday) {
         rightHtml = '<button type="button" onclick="switchToHolidayPage(\'countdown\')" ' +
             'class="cd-icon-btn cd-settings-btn" title="设置节假日与调休"><i class="fas fa-cog"></i></button>';
@@ -1090,8 +1090,8 @@ function cdEditFormHtml(c) {
                     (showDelete ? (function() {
                         const confirming = countdownDeleteConfirming === c.id;
                         const cls = confirming
-                            ? 'bg-red-600 text-white border-red-600'
-                            : 'tone-outline-red';
+                            ? 'text-red-500'
+                            : 'text-theme-muted hover:text-red-500';
                         const icon = confirming ? 'fa-check' : 'fa-trash';
                         // 确认态写明牵连范围：删除会同时解除关联联系人的生日徽标
                         let title = '删除';
@@ -1101,10 +1101,10 @@ function cdEditFormHtml(c) {
                                 ? '删除（将同时解除 ' + _rel.length + ' 位联系人的生日关联）'
                                 : '再次点击确认删除';
                         }
-                        return '<button type="button" onclick="deleteCountdown(\'' + c.id + '\')" class="flex items-center justify-center w-8 h-8 rounded-lg border transition ' + cls + '" title="' + title + '"><i class="fas ' + icon + ' text-sm"></i></button>';
+                        return '<button type="button" onclick="deleteCountdown(\'' + c.id + '\')" class="flex items-center justify-center w-8 h-8 transition ' + cls + '" title="' + title + '"><i class="fas ' + icon + ' text-sm"></i></button>';
                     })() : '') +
-                    '<button type="button" onclick="saveCountdown(' + isAdd + ', \'' + (c ? c.id : '') + '\')" class="flex items-center justify-center w-8 h-8 rounded-lg border border-green-500 text-green-500 hover:bg-green-500 hover:text-white transition" title="保存"><i class="fas fa-check text-sm"></i></button>' +
-                    '<button type="button" onclick="cancelCountdownEdit()" class="flex items-center justify-center w-8 h-8 rounded-lg border border-theme text-theme-secondary hover:bg-theme-primary transition" title="取消"><i class="fas fa-times text-sm"></i></button>' +
+                    '<button type="button" onclick="saveCountdown(' + isAdd + ', \'' + (c ? c.id : '') + '\')" class="flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition" title="保存"><i class="fas fa-check text-sm"></i></button>' +
+                    '<button type="button" onclick="cancelCountdownEdit()" class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="取消"><i class="fas fa-times text-sm"></i></button>' +
                 '</div>' +
             '</div>' +
         '</div>';

@@ -39,14 +39,34 @@ if not defined PYTHON_CMD (
     )
 )
 
-if not defined PYTHON_CMD (
-    echo [ERROR] Python 3.8+ not found. Please install Python 3.8+
-    echo Download: https://www.python.org/downloads/
-    echo Check "Add Python to PATH" during installation
+if defined PYTHON_CMD goto python_ok
+
+echo [ERROR] Python 3.8+ not found. Please install Python 3.8+
+echo Download: https://www.python.org/downloads/
+echo Check "Add Python to PATH" during installation
+echo.
+echo Or specify your existing Python installation manually below.
+
+:: Manual input: user-provided path/command is validated by actually running
+:: it, looping until a working Python 3.8+ is confirmed or the user cancels.
+:ask_python
+set "USER_PY="
+set /p "USER_PY=Python path/command (e.g. C:\Python39\python.exe or py -3.9), press Enter to cancel: "
+if not defined USER_PY (
+    echo Cancelled.
     pause
     exit /b 1
 )
+!USER_PY! -c "import sys; assert sys.version_info >= (3,8)" >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] "!USER_PY!" is not a working Python 3.8+. Please try again.
+    echo Tip: if the path contains spaces, wrap it in double quotes.
+    echo.
+    goto ask_python
+)
+set "PYTHON_CMD=!USER_PY!"
 
+:python_ok
 :: Persist the working command so the next start skips live probing
 if not defined CACHED_PY (
     (echo !PYTHON_CMD!)> "%APP_DIR%python.conf"

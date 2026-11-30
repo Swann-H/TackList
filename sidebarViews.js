@@ -195,7 +195,7 @@ function renderListNode(node, depth, container, uncompletedMap) {
             <i class="fas ${expanded ? 'fa-folder-open' : 'fa-folder'} w-3 text-center text-sm flex-shrink-0 cursor-pointer hover:ring-2 hover:ring-offset-1 hover:ring-accent-secondary transition" style="color:${node.color || '#f59e0b'}" onclick="event.stopPropagation(); toggleFolder('${node.id}')" ondblclick="event.stopPropagation(); editList('${node.id}')" title="${expanded ? '收起' : '展开'}清单集（双击编辑）"></i>
             ${nameHtml}
             ${folderCount > 0 ? `<span class="sidebar-count text-xs text-theme-muted flex-shrink-0 group-hover:hidden">${folderCount}</span>` : '<span class="sidebar-count flex-shrink-0 group-hover:hidden"></span>'}
-            <i class="fas fa-pen text-xs text-theme-muted hidden group-hover:flex items-center justify-center w-5 h-5 rounded cursor-pointer hover:bg-theme-tertiary hover:text-accent transition flex-shrink-0" onclick="event.stopPropagation(); editList('${node.id}')" title="编辑清单集"></i>
+            <i class="fas fa-pen text-xs text-theme-muted hidden group-hover:flex items-center justify-center w-5 h-5 cursor-pointer hover:text-theme-primary transition flex-shrink-0" onclick="event.stopPropagation(); editList('${node.id}')" title="编辑清单集"></i>
         `;
         // 单击清单集整行 = 筛选其内部所有清单的任务（复用 selectList，与普通清单行为一致）；
         // 展开/收起仅由前面的文件夹图标触发（见上方 <i> 的 onclick，已 stopPropagation）。
@@ -221,13 +221,17 @@ function renderListNode(node, depth, container, uncompletedMap) {
 
     // 文件夹且展开时，递归渲染其子节点：取消左侧缩进（paddingLeft=0），
     // 使清单集内的清单与一级清单左对齐（行内 px-3 一致），仅保留左侧竖线以区分是否在清单集内。
-    // 注意：用 inset box-shadow 画竖线而非 border-left —— border 会占用 3px 布局宽度，导致子清单内容右移 3px 与一级清单错位；
-    // inset 阴影不占布局，内容仍对齐，同时保留 3px 竖线。
+    // 注意：用背景线而非 border-left —— border 会占用 3px 布局宽度，导致子清单内容右移 3px 与一级清单错位。
+    // 提示线首尾各内缩 3px（= appendListGap 占位高度），只在首个子清单顶边到最后一个子清单底边之间绘制，
+    // 避免选中首/末子清单时竖线悬空超出高亮条。
     if (isFolder && shouldExpandFolder(node.id)) {
         const childContainer = document.createElement('div');
         childContainer.className = 'mt-1';
         childContainer.style.paddingLeft = '0px';
-        childContainer.style.boxShadow = 'inset 3px 0 0 0 var(--border-color, rgba(128,128,128,0.25))';
+        childContainer.style.backgroundImage = 'linear-gradient(var(--border-color, rgba(128,128,128,0.25)), var(--border-color, rgba(128,128,128,0.25)))';
+        childContainer.style.backgroundSize = '3px calc(100% - 6px)';
+        childContainer.style.backgroundPosition = '0 3px';
+        childContainer.style.backgroundRepeat = 'no-repeat';
         const children = lists.filter(l => l.parentId === node.id && !l.archived && !shouldHideExternalList(l));
         for (let i = 0; i < children.length; i++) {
             appendListGap(childContainer, node.id, i);
@@ -360,6 +364,8 @@ function applySectionCollapse() {
             if (chev) chev.className = `section-chevron fas ${sectionCollapsed[key] ? 'fa-chevron-right' : 'fa-chevron-down'} w-3 text-xs text-theme-muted flex-shrink-0 opacity-0 group-hover:opacity-100 transition`;
         }
     });
+    // 分区折叠/展开会改变上方内容高度，选中高亮指示条需重新落位
+    if (typeof _updateSidebarIndicator === 'function') _updateSidebarIndicator();
 }
 // 编辑某分区时强制展开（不影响已保存的折叠状态）
 function ensureSectionVisible(key) {
@@ -493,20 +499,20 @@ function createListEditForm(existingList) {
             ${!existingList ? `<input id="new-list-name" type="text" value="" maxlength="20" class="flex-1 min-w-0 px-1 py-0 rounded border border-accent bg-theme-secondary text-theme-primary text-sm" onkeydown="if(event.key==='Enter'){event.preventDefault(); saveListInput()}">` : ''}
             <input type="color" id="new-list-color" value="${existingList ? existingList.color : '#3b82f6'}" class="w-8 h-8 rounded cursor-pointer flex-shrink-0">
             ${existingList && existingList.id !== 'default' ? `
-                <button onclick="deleteListInput()" id="list-delete-inline-btn" class="flex items-center justify-center w-8 h-8 rounded-lg border ${listDeleteConfirming === existingList.id ? 'bg-red-600 text-white border-red-600' : 'border-red-500 text-red-500 hover:bg-red-50'} transition" title="${listDeleteConfirming === existingList.id ? '确认删除' : (isFolder ? '删除清单集' : '删除清单')}">
+                <button onclick="deleteListInput()" id="list-delete-inline-btn" class="flex items-center justify-center w-8 h-8 transition ${listDeleteConfirming === existingList.id ? 'text-red-500' : 'text-theme-muted hover:text-red-500'}" title="${listDeleteConfirming === existingList.id ? '确认删除' : (isFolder ? '删除清单集' : '删除清单')}">
                     <i class="fas fa-trash text-sm"></i>
                 </button>
             ` : ''}
             ${existingList && existingList.id !== 'default' && !existingList.archived && !existingList.isFolder ? `
-                <button onclick="archiveListConfirm()" id="list-archive-inline-btn" class="flex items-center justify-center w-8 h-8 rounded-lg border ${listArchiveConfirming === existingList.id ? 'bg-amber-600 text-white border-amber-600' : 'border-amber-500 text-amber-500 hover:bg-amber-50'} transition" title="${listArchiveConfirming === existingList.id ? '确认归档' : '归档清单'}">
+                <button onclick="archiveListConfirm()" id="list-archive-inline-btn" class="flex items-center justify-center w-8 h-8 transition ${listArchiveConfirming === existingList.id ? 'text-amber-500' : 'text-theme-muted hover:text-amber-500'}" title="${listArchiveConfirming === existingList.id ? '确认归档' : '归档清单'}">
                     <i class="fas fa-archive text-sm"></i>
                 </button>
             ` : ''}
             ${existingList ? '<div class="flex-1"></div>' : ''}
-            <button onclick="saveListInput()" id="list-save-btn" class="flex items-center justify-center w-8 h-8 rounded-lg bg-accent text-white hover:bg-accent-hover transition" title="${existingList ? '保存' : '添加'}">
+            <button onclick="saveListInput()" id="list-save-btn" class="flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition" title="${existingList ? '保存' : '添加'}">
                 <i class="fas fa-check text-sm"></i>
             </button>
-            <button onclick="hideAddListInput()" class="flex items-center justify-center w-8 h-8 rounded-lg border border-theme text-theme-secondary hover:bg-theme-secondary transition" title="取消">
+            <button onclick="hideAddListInput()" class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="取消">
                 <i class="fas fa-times text-sm"></i>
             </button>
         </div>
@@ -529,6 +535,46 @@ function deleteListInput() {
         const isFolder = list && list.isFolder;
 
         if (isFolder) {
+            // 删除前把过滤器 / 摘要中的动态清单集引用展开为后代叶子，
+            // 避免「只含该清单集」的条件在删除后变成「全部清单」
+            const formerLeafIds = [];
+            const descendantIds = getDescendantListIds(listId);
+            lists.forEach(l => {
+                if (descendantIds.has(l.id) && !l.isFolder && !l.archived && !shouldHideExternalList(l)) {
+                    formerLeafIds.push(l.id);
+                }
+            });
+            (settings.filters || []).forEach(f => {
+                const c = f && f.conditions;
+                if (!c || !Array.isArray(c.folderIds) || !c.folderIds.includes(listId)) return;
+                c.folderIds = c.folderIds.filter(id => id !== listId);
+                if (!Array.isArray(c.listIds)) c.listIds = [];
+                formerLeafIds.forEach(id => { if (!c.listIds.includes(id)) c.listIds.push(id); });
+            });
+            if (_filterConfigPicks && _filterConfigPicks.folder && _filterConfigPicks.folder.has(listId)) {
+                _filterConfigPicks.folder.delete(listId);
+                formerLeafIds.forEach(id => { if (!_filterConfigPicks.list.has(id)) _filterConfigPicks.list.add(id); });
+                normalizeListSelectionState(_filterListSelectionState(), { dropInvalid: false });
+            }
+            if (_filterConfigListScope === listId) _filterConfigListScope = '__all__';
+            if (typeof summaryFolderIds !== 'undefined' && Array.isArray(summaryFolderIds) && summaryFolderIds.includes(listId)) {
+                summaryFolderIds = summaryFolderIds.filter(id => id !== listId);
+                if (typeof summaryListIds !== 'undefined' && Array.isArray(summaryListIds)) {
+                    formerLeafIds.forEach(id => { if (!summaryListIds.includes(id)) summaryListIds.push(id); });
+                }
+                if (typeof summaryActiveListSet !== 'undefined' && summaryActiveListSet === listId) {
+                    summaryActiveListSet = '__all__';
+                }
+            }
+            if (document.getElementById('summary-content') && typeof applySummaryPillFilters === 'function') {
+                applySummaryPillFilters('list');
+            }
+            if (document.getElementById('summary-pill-menu') &&
+                typeof _summaryPillMenuKind !== 'undefined' && _summaryPillMenuKind === 'list' &&
+                typeof renderSummaryPillMenuList === 'function') {
+                renderSummaryPillMenuList('list');
+            }
+
             // 清单集：子清单回退顶层（不删除其中的任务）
             lists.forEach(l => { if (l.parentId === listId) l.parentId = null; });
             lists = lists.filter(l => l.id !== listId);
@@ -543,6 +589,10 @@ function deleteListInput() {
             renderLists();
             renderTags();
             renderFilters();
+            if (_filterConfigCurrentId) {
+                _renderFilterConfigListSets();
+                _renderFilterConfigRows('list');
+            }
             renderView();
             updateSidebarHighlight();
             showToast(`已删除清单集「${listName}」，子清单已移回顶层`, 'success');
@@ -561,16 +611,16 @@ function deleteListInput() {
     listDeleteConfirming = listId;
     const btn = document.getElementById('list-delete-inline-btn');
     if (btn) {
-        btn.classList.add('bg-red-600', 'border-red-600', 'text-white');
-        btn.classList.remove('border-red-500', 'text-red-500', 'hover:bg-red-50');
+        btn.classList.add('text-red-500');
+        btn.classList.remove('text-theme-muted', 'hover:text-red-500');
         btn.title = '确认删除';
     }
 
     setTimeout(() => {
         listDeleteConfirming = null;
         if (btn) {
-            btn.classList.remove('bg-red-600', 'border-red-600', 'text-white');
-            btn.classList.add('border-red-500', 'text-red-500', 'hover:bg-red-50');
+            btn.classList.remove('text-red-500');
+            btn.classList.add('text-theme-muted', 'hover:text-red-500');
             btn.title = '删除清单';
         }
     }, 3000);
@@ -590,16 +640,16 @@ function archiveListConfirm() {
     listArchiveConfirming = listId;
     const btn = document.getElementById('list-archive-inline-btn');
     if (btn) {
-        btn.classList.add('bg-amber-600', 'border-amber-600', 'text-white');
-        btn.classList.remove('border-amber-500', 'text-amber-500', 'hover:bg-amber-50');
+        btn.classList.add('text-amber-500');
+        btn.classList.remove('text-theme-muted', 'hover:text-amber-500');
         btn.title = '确认归档';
     }
 
     setTimeout(() => {
         listArchiveConfirming = null;
         if (btn) {
-            btn.classList.remove('bg-amber-600', 'border-amber-600', 'text-white');
-            btn.classList.add('border-amber-500', 'text-amber-500', 'hover:bg-amber-50');
+            btn.classList.remove('text-amber-500');
+            btn.classList.add('text-theme-muted', 'hover:text-amber-500');
             btn.title = '归档清单';
         }
     }, 3000);
@@ -656,17 +706,17 @@ function renderArchivedView(container) {
         container.innerHTML = `
             <div class="archived-view-scroll p-4 h-full overflow-y-auto">
                 <div class="flex items-center gap-2 mb-4">
-                    <button onclick="archivedViewListId=null; renderView();" class="text-theme-secondary hover:text-theme-primary transition">
+                    <button onclick="archivedViewListId=null; renderView();" class="w-10 h-10 rounded-full border-2 border-slate-400 text-slate-500 flex items-center justify-center hover:bg-slate-400 hover:text-white active:bg-slate-500 active:scale-95 transition" title="返回">
                         <i class="fas fa-arrow-left"></i>
                     </button>
                     <span class="w-3 h-3 rounded-full opacity-50" style="background-color: ${list.color}"></span>
                     <h2 class="text-lg font-semibold text-theme-primary">${list.name}</h2>
                     <span class="text-sm text-theme-muted">${listTasks.length} 个任务</span>
                     <div class="ml-auto flex gap-2">
-                        <button onclick="restoreList('${list.id}')" class="px-3 py-1.5 text-sm text-green-600 border border-green-500 rounded-lg hover:bg-green-50 transition">
+                        <button onclick="restoreList('${list.id}')" class="px-3 py-1.5 text-sm rounded-lg tone-outline-green transition">
                             <i class="fas fa-undo mr-1"></i>恢复
                         </button>
-                        <button onclick="deleteArchivedList('${list.id}')" class="px-3 py-1.5 text-sm text-red-500 border border-red-500 rounded-lg hover:bg-red-50 transition" id="archived-delete-btn-${list.id}">
+                        <button onclick="deleteArchivedList('${list.id}')" class="px-3 py-1.5 text-sm rounded-lg tone-outline-red transition" id="archived-delete-btn-${list.id}">
                             <i class="fas fa-trash mr-1"></i>彻底删除
                         </button>
                     </div>
@@ -683,7 +733,7 @@ function renderArchivedView(container) {
         container.innerHTML = `
             <div class="archived-view-scroll p-4 h-full overflow-y-auto">
                 <div class="flex items-center gap-2 mb-4">
-                    <button onclick="currentListId=null; renderLists(); renderView(); updateSidebarHighlight();" class="text-theme-secondary hover:text-theme-primary transition">
+                    <button onclick="currentListId=null; renderLists(); renderView(); updateSidebarHighlight();" class="w-10 h-10 rounded-full border-2 border-slate-400 text-slate-500 flex items-center justify-center hover:bg-slate-400 hover:text-white active:bg-slate-500 active:scale-95 transition" title="返回">
                         <i class="fas fa-arrow-left"></i>
                     </button>
                     <h2 class="text-lg font-semibold text-theme-primary">已归档的清单</h2>
@@ -1045,7 +1095,11 @@ function getSidebarNewTaskDefaults() {
         const f = (settings.filters || []).find(x => x.id === currentFilterId);
         const c = f && f.conditions;
         if (c) {
-            if (!out.listId && Array.isArray(c.listIds) && c.listIds.length === 1) out.listId = c.listIds[0];
+            // 清单范围可能是清单集引用：解析后只有唯一叶子清单时才作为默认值
+            if (!out.listId) {
+                const resolved = resolveListSelectionSet(c);
+                if (resolved.size === 1) out.listId = Array.from(resolved)[0];
+            }
             if (!out.tagIds.length && Array.isArray(c.tagIds) && c.tagIds.length === 1) out.tagIds = [c.tagIds[0]];
             if (c.important === true) out.important = true;
             if (c.urgent === true) out.urgent = true;
@@ -1140,6 +1194,75 @@ function updateSidebarHighlight() {
 
     // 「我在等谁」固定入口：计数/显隐/高亮随任务状态即时刷新（上面的清除循环已先去掉旧高亮）
     _renderWaitingFilterEntry();
+
+    // 同步选中高亮滑动指示条位置
+    _updateSidebarIndicator();
+}
+
+// 侧边栏选中高亮滑动指示条（与视图切换 #view-tab-indicator 同款）：
+// fx-smooth 开启且恰好只有一个激活项时，胶囊底 + 左缘竖条由 #sidebar-indicator 承担，
+// 切换固定项/清单/联系人/标签/过滤器时从旧条目平滑滑到新条目；
+// 同时高亮多项（如多选标签）时单条指示条无法表达移动，退回逐项底色。
+let _sidebarIndicatorResizeBound = false;
+let _sidebarIndicatorVisible = false;
+function _updateSidebarIndicator() {
+    const scroll = document.getElementById('sidebar-scroll');
+    if (!scroll) return;
+    // 以 body.fx-smooth 为准（与 CSS 同口径）：设置项若已开启但 body 类尚未同步
+    // （启动早期 applyDisplaySettings 之前），此时建立指示条会因缺少层级样式而压住文字
+    const smoothFx = typeof settings !== 'undefined' && settings.smoothAnimations === true
+        && document.body.classList.contains('fx-smooth');
+    let pill = document.getElementById('sidebar-indicator');
+    // 关闭「界面交互动效」：移除指示条，恢复激活项自身的胶囊底
+    if (!smoothFx) {
+        if (pill) pill.remove();
+        document.body.classList.remove('sidebar-indicator-on');
+        _sidebarIndicatorVisible = false;
+        return;
+    }
+    const actives = scroll.querySelectorAll('.sidebar-active');
+    // 无激活项 / 同时高亮多项：退回逐项底色
+    if (actives.length !== 1) {
+        document.body.classList.remove('sidebar-indicator-on');
+        if (pill) pill.style.display = 'none';
+        _sidebarIndicatorVisible = false;
+        return;
+    }
+    const el = actives[0];
+    // 激活项不可见（如所在分区被折叠）：隐藏指示条并退回逐项底色，避免残留漂浮高亮
+    if (el.offsetWidth === 0 || el.offsetHeight === 0) {
+        document.body.classList.remove('sidebar-indicator-on');
+        if (pill) pill.style.display = 'none';
+        _sidebarIndicatorVisible = false;
+        return;
+    }
+    if (!pill) {
+        pill = document.createElement('div');
+        pill.id = 'sidebar-indicator';
+        scroll.appendChild(pill);
+        if (!_sidebarIndicatorResizeBound) {
+            window.addEventListener('resize', _updateSidebarIndicator);
+            _sidebarIndicatorResizeBound = true;
+        }
+    }
+    // 首次出现 / 从隐藏态恢复：直接落位，不播放滑入
+    const jump = !_sidebarIndicatorVisible;
+    if (jump) pill.classList.add('fx-no-trans');
+    pill.style.display = '';
+    document.body.classList.add('sidebar-indicator-on');
+    // 以 #sidebar-scroll 的内容坐标定位（绝对定位基准为 padding box，叠加滚动偏移）
+    const cRect = scroll.getBoundingClientRect();
+    const bRect = el.getBoundingClientRect();
+    const left = bRect.left - cRect.left + scroll.scrollLeft;
+    const top = bRect.top - cRect.top + scroll.scrollTop;
+    pill.style.width = el.offsetWidth + 'px';
+    pill.style.height = el.offsetHeight + 'px';
+    pill.style.transform = `translate(${left}px, ${top}px)`;
+    if (jump) {
+        void pill.offsetWidth; // 强制重排后恢复过渡能力
+        pill.classList.remove('fx-no-trans');
+    }
+    _sidebarIndicatorVisible = true;
 }
 
 // 侧边栏固定项计数：未完成且未归档，落在各时间窗内的任务数（与 filterTasks 的过滤口径一致）
@@ -1322,15 +1445,15 @@ function createTagEditForm(existingTag) {
             ${!existingTag ? `<input id="new-tag-name" type="text" value="" maxlength="20" class="flex-1 min-w-0 px-1 py-0 rounded border border-accent bg-theme-secondary text-theme-primary text-sm" onkeydown="if(event.key==='Enter'){event.preventDefault(); saveTagInput()}">` : ''}
             <input type="color" id="new-tag-color" value="${existingTag ? existingTag.color : '#10b981'}" class="w-8 h-8 rounded cursor-pointer flex-shrink-0">
             ${existingTag ? `
-                <button onclick="deleteTagInput()" id="tag-delete-inline-btn" class="flex items-center justify-center w-8 h-8 rounded-lg border border-red-500 text-red-500 hover:bg-red-50 transition" title="删除标签">
+                <button onclick="deleteTagInput()" id="tag-delete-inline-btn" class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-red-500 transition" title="删除标签">
                     <i class="fas fa-trash text-sm"></i>
                 </button>
             ` : ''}
             ${existingTag ? '<div class="flex-1"></div>' : ''}
-            <button onclick="saveTagInput()" id="tag-save-btn" class="flex items-center justify-center w-8 h-8 rounded-lg bg-green-500 text-white hover:bg-green-600 transition" title="${existingTag ? '保存' : '添加'}">
+            <button onclick="saveTagInput()" id="tag-save-btn" class="flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition" title="${existingTag ? '保存' : '添加'}">
                 <i class="fas fa-check text-sm"></i>
             </button>
-            <button onclick="hideAddTagInput()" class="flex items-center justify-center w-8 h-8 rounded-lg border border-theme text-theme-secondary hover:bg-theme-secondary transition" title="取消">
+            <button onclick="hideAddTagInput()" class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="取消">
                 <i class="fas fa-times text-sm"></i>
             </button>
         </div>
@@ -1380,8 +1503,9 @@ function toggleTagFilter(tagId) {
 // filterConfigId: null | filterId | '__new__'；面板开关由 _viewConfigPanels['filter'] 统一管理。
 let filterDeleteConfirming = null;
 let _filterConfigData = { list: [], tag: [], people: [] };
-let _filterConfigPicks = { list: new Set(), tag: new Set(), people: new Set(), waiting: false };
+let _filterConfigPicks = { list: new Set(), folder: new Set(), tag: new Set(), people: new Set(), waiting: false };
 let _filterConfigCurrentId = null;   // 当前面板正在编辑的目标（null 表示未打开）
+let _filterConfigListScope = '__all__'; // 清单集范围：__all__ | __ungrouped__ | folderId
 if (typeof _registerViewConfig === 'function') {
     // 第三参为 CSS 选择器：点外关闭时豁免侧栏的编辑入口（色块 / 名称 / ＋）
     _registerViewConfig('filter', 'filterConfigPanel', '.filter-config-trigger');
@@ -1432,14 +1556,21 @@ function renderFilters() {
     // 固定快捷入口置顶（自定义过滤器的排序落点均在其后，拖拽重排不影响它）
     _renderWaitingFilterEntry();
 
+    // 清单树定义整个侧栏只构建一次，供各过滤器的清单集展开复用
+    const listSetDefs = buildListSetDefs();
+
     filters.forEach((filter, i) => {
         // 排序落点（插入到当前过滤器之前）
         appendFlatGap(container, i, () => { if (draggingFilterId) doReorderFilters(draggingFilterId, i); draggingFilterId = null; });
 
         const isActive = currentFilterId === filter.id;
+        // 清单集展开在循环外完成，避免逐任务递归
+        const filterListSet = hasListFilterCondition(filter.conditions)
+            ? resolveListSelectionSet(filter.conditions, listSetDefs)
+            : null;
         const uncompletedCount = tasks.filter(t => {
             // 简单计数：检查任务是否满足过滤条件
-            return !t.completed && matchFilterConditions(t, filter);
+            return !t.completed && matchFilterConditions(t, filter, filterListSet);
         }).length;
 
         const btn = document.createElement('button');
@@ -1476,7 +1607,7 @@ function renderFilters() {
     if (typeof applySidebarItemsConfig === 'function') applySidebarItemsConfig();
 }
 
-function matchFilterConditions(task, filter) {
+function matchFilterConditions(task, filter, listSet) {
     if (!filter.conditions) return true;
     const c = filter.conditions;
 
@@ -1484,8 +1615,10 @@ function matchFilterConditions(task, filter) {
     const taskList = lists.find(l => l.id === task.listId);
     if (taskList && taskList.archived) return false;
 
-    if (c.listIds && c.listIds.length > 0) {
-        if (!c.listIds.includes(task.listId)) return false;
+    // 清单范围：显式叶子 + 清单集动态展开；空解析结果按“条件为空”处理
+    if (hasListFilterCondition(c)) {
+        const set = listSet || resolveListSelectionSet(c);
+        if (!set.has(task.listId)) return false;
     }
     if (c.tagIds && c.tagIds.length > 0) {
         const taskTags = task.tags || [];
@@ -1575,15 +1708,54 @@ function _filterConfigItemColor(kind, item) {
     return kind === 'people' ? getPersonColor(item) : (item.color || '#6b7280');
 }
 
+// 当前配置面板的清单选择状态（引用 _filterConfigPicks 的 Set）
+function _filterListSelectionState() {
+    return { listIds: _filterConfigPicks.list, folderIds: _filterConfigPicks.folder };
+}
+
+// 当前清单集范围对应的叶子 id 集合；__all__ 返回 null
+function _filterListScopeLeafIdSet(defs) {
+    if (_filterConfigListScope === '__ungrouped__') return new Set(defs.ungrouped);
+    if (_filterConfigListScope === '__all__') return null;
+    const def = defs.folders.find(f => f.id === _filterConfigListScope);
+    return def ? new Set(def.leafIds) : null;
+}
+
 function _filterConfigRowsHtml(kind, query) {
     const q = (query || '').trim().toLowerCase();
     const picks = _filterConfigPicks[kind];
-    const items = _filterConfigData[kind].filter(it => !q || (it.name || '').toLowerCase().includes(q));
+    const listState = kind === 'list' ? _filterListSelectionState() : null;
+    let scopeLeafSet = null;
+
+    if (kind === 'list') {
+        const defs = buildListSetDefs();
+        if ((_filterConfigListScope === '__ungrouped__' && !defs.ungrouped.length) ||
+            (_filterConfigListScope !== '__all__' && _filterConfigListScope !== '__ungrouped__' &&
+                !defs.folders.some(f => f.id === _filterConfigListScope))) {
+            _filterConfigListScope = '__all__';
+        }
+        scopeLeafSet = _filterListScopeLeafIdSet(defs);
+    }
+
+    const items = _filterConfigData[kind].filter(it => {
+        if (scopeLeafSet && !scopeLeafSet.has(it.id)) return false;
+        return !q || (it.name || '').toLowerCase().includes(q);
+    });
+    const isPicked = kind === 'list'
+        ? (it => listSelectionHasLeaf(listState, it.id))
+        : (it => picks.has(it.id));
     // 已选置顶，组内保持原始顺序
-    items.sort((a, b) => (picks.has(b.id) ? 1 : 0) - (picks.has(a.id) ? 1 : 0));
-    if (!items.length) return `<span class="filter-config-hint">${q ? '无匹配项' : FILTER_CONFIG_KINDS[kind].empty}</span>`;
+    items.sort((a, b) => (isPicked(b) ? 1 : 0) - (isPicked(a) ? 1 : 0));
+
+    if (!items.length) {
+        let empty = FILTER_CONFIG_KINDS[kind].empty;
+        if (q) empty = '无匹配项';
+        else if (kind === 'list' && _filterConfigListScope === '__ungrouped__') empty = '暂无独立清单';
+        else if (kind === 'list' && _filterConfigListScope !== '__all__') empty = '该清单集暂无清单';
+        return `<span class="text-xs text-theme-muted">${empty}</span>`;
+    }
     return items.map(item => {
-        const on = picks.has(item.id);
+        const on = isPicked(item);
         const color = _filterConfigItemColor(kind, item);
         return `<button type="button" class="filter-pill ${on ? 'detail-tag-pill-selected' : 'detail-tag-pill'}" data-id="${item.id}" aria-pressed="${on}" style="--tag-color:${color};${getTagSolidStyle(color)}" title="${on ? '已选中，点击取消' : '点击选择'}">${escapeHtml(item.name || '')}</button>`;
     }).join('');
@@ -1592,8 +1764,102 @@ function _filterConfigRowsHtml(kind, query) {
 function _updateFilterConfigCount(kind) {
     const el = document.getElementById(`filter-config-count-${kind}`);
     if (!el) return;
-    const n = _filterConfigPicks[kind].size;
-    el.textContent = n > 0 ? `已选 ${n}` : '';
+    let n = _filterConfigPicks[kind].size;
+    let title = '';
+    if (kind === 'list') {
+        const state = _filterListSelectionState();
+        n = resolveListSelectionSet({
+            listIds: Array.from(state.listIds),
+            folderIds: Array.from(state.folderIds)
+        }).size;
+        const parts = [];
+        if (state.folderIds.size) parts.push(`${state.folderIds.size} 个清单集`);
+        if (state.listIds.size) parts.push(`${state.listIds.size} 个清单`);
+        title = n > 0 ? `已选 ${parts.join('、')}，共 ${n} 个清单` : '';
+    }
+    if (n > 0) el.textContent = `已选 ${n}`;
+    else if (kind === 'list') {
+        const state = _filterListSelectionState();
+        el.textContent = (state.folderIds.size || state.listIds.size) ? '所选范围为空' : '';
+    } else {
+        el.textContent = '';
+    }
+    el.title = title;
+}
+
+// 顶部清单集栏：与摘要浮层共用 buildListSetChipsHtml
+function _renderFilterConfigListSets() {
+    const wrap = document.getElementById('filter-config-list-sets');
+    if (!wrap) return;
+    const defs = buildListSetDefs();
+    if ((_filterConfigListScope === '__ungrouped__' && !defs.ungrouped.length) ||
+        (_filterConfigListScope !== '__all__' && _filterConfigListScope !== '__ungrouped__' &&
+            !defs.folders.some(f => f.id === _filterConfigListScope))) {
+        _filterConfigListScope = '__all__';
+    }
+    const html = buildListSetChipsHtml(_filterListSelectionState(), _filterConfigListScope);
+    wrap.innerHTML = html;
+    wrap.style.display = html ? 'flex' : 'none';
+}
+
+// 选择变化后同步行区选中态与清单集栏三态（不重排行区，保持焦点）
+function _syncFilterListRowStates() {
+    const rows = document.getElementById('filter-config-rows-list');
+    if (!rows) return;
+    const state = _filterListSelectionState();
+    rows.querySelectorAll('.filter-pill').forEach(btn => {
+        const on = listSelectionHasLeaf(state, btn.dataset.id);
+        btn.classList.toggle('detail-tag-pill-selected', on);
+        btn.classList.toggle('detail-tag-pill', !on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.title = on ? '已选中，点击取消' : '点击选择';
+    });
+    _updateFilterConfigCount('list');
+}
+
+function _refreshFilterListSelectionUi() {
+    _syncFilterListRowStates();
+    _renderFilterConfigListSets();
+}
+
+function _bindFilterConfigListSets() {
+    const wrap = document.getElementById('filter-config-list-sets');
+    if (!wrap || wrap.dataset.bound === '1') return;
+    wrap.dataset.bound = '1';
+    wrap.addEventListener('click', e => {
+        const action = e.target.closest('[data-set-action]');
+        if (action) {
+            e.stopPropagation();
+            const folderId = action.dataset.setActionScope || _filterConfigListScope;
+            if (!folderId || folderId === '__all__' || folderId === '__ungrouped__') return;
+            const state = _filterListSelectionState();
+            const info = getFolderSelectionState(state, folderId);
+            const wantAll = action.dataset.setAction === 'all';
+            let changed = false;
+            if (wantAll && info.state !== 'all') changed = toggleListSelectionFolder(state, folderId);
+            else if (!wantAll && info.state === 'all') changed = toggleListSelectionFolder(state, folderId);
+            if (changed) {
+                // 整组变化会改变多行选中态，重渲染以保持“已选置顶”
+                _renderFilterConfigListSets();
+                _renderFilterConfigRows('list');
+                const next = document.querySelector('#filter-config-list-sets [data-set-action]');
+                if (next) next.focus();
+            }
+            return;
+        }
+        const scopeBtn = e.target.closest('[data-set-scope]');
+        if (scopeBtn) {
+            e.stopPropagation();
+            const scope = scopeBtn.dataset.setScope || '__all__';
+            _filterConfigListScope = scope;
+            _renderFilterConfigListSets();
+            _renderFilterConfigRows('list');
+            const safeScope = (window.CSS && CSS.escape) ? CSS.escape(scope) : scope;
+            const next = document.querySelector(
+                '#filter-config-list-sets [data-set-scope="' + safeScope + '"]');
+            if (next) next.focus();
+        }
+    });
 }
 
 function _renderFilterConfigRows(kind) {
@@ -1657,6 +1923,11 @@ function _bindFilterConfigRows(kind) {
         if (!btn || !rows.contains(btn)) return;
         e.stopPropagation();
         const id = btn.dataset.id;
+        if (kind === 'list') {
+            const state = _filterListSelectionState();
+            if (toggleListSelectionLeaf(state, id)) _refreshFilterListSelectionUi();
+            return;
+        }
         const picks = _filterConfigPicks[kind];
         const on = !picks.has(id);
         if (on) picks.add(id); else picks.delete(id);
@@ -1682,10 +1953,14 @@ function renderFilterConfigPanel(existingFilter) {
     };
     _filterConfigPicks = {
         list: new Set(c.listIds || []),
+        folder: new Set(c.folderIds || []),
         tag: new Set(c.tagIds || []),
         people: new Set(c.peopleIds || []),
         waiting: c.waitingOnly === true
     };
+    _filterConfigListScope = '__all__';
+    // 回显时归一化冗余项；保留失效 id，避免保存后条件被意外放宽
+    normalizeListSelectionState(_filterListSelectionState(), { dropInvalid: false });
 
     const optionSection = (kind) => {
         const cfg = FILTER_CONFIG_KINDS[kind];
@@ -1695,12 +1970,14 @@ function renderFilterConfigPanel(existingFilter) {
             <div class="flex items-center justify-between gap-2">
                 <div class="people-cfg-title"><i class="fas ${icon}"></i>${cfg.label}</div>
                 <div class="flex items-center gap-1.5 flex-shrink-0">
-                    <span id="filter-config-count-${kind}" class="filter-config-hint"></span>
+                    <span id="filter-config-count-${kind}" class="text-xs text-theme-muted"></span>
                     <button type="button" id="filter-config-search-toggle-${kind}" title="搜索${cfg.label}"
-                            class="w-6 h-6 rounded-full border-2 border-theme text-theme-muted flex items-center justify-center hover:text-accent hover:border-accent transition"
-                            onmousedown="event.preventDefault()" onclick="toggleFilterConfigSearch('${kind}')"><i class="fas fa-search text-xs"></i></button>
+                            class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-accent transition"
+                            onmousedown="event.preventDefault()" onclick="toggleFilterConfigSearch('${kind}')"><i class="fas fa-search text-sm"></i></button>
                     <div id="filter-config-search-wrap-${kind}" class="filter-config-search-wrap hidden relative">
-                        <input id="filter-config-search-${kind}" type="text" placeholder="搜索${cfg.label}…" autocomplete="off"
+                        <input id="filter-config-search-${kind}" type="text"
+                               placeholder="${kind === 'list' ? '搜索当前范围…' : '搜索' + cfg.label + '…'}" autocomplete="off"
+                               title="${kind === 'list' ? '搜索当前清单集范围内的清单' : '搜索' + cfg.label}"
                                class="filter-config-search-input w-full"
                                oninput="onFilterConfigSearchInput('${kind}')"
                                onblur="if(!this.value.trim()) toggleFilterConfigSearch('${kind}', true)">
@@ -1710,6 +1987,7 @@ function renderFilterConfigPanel(existingFilter) {
                     </div>
                 </div>
             </div>
+            ${kind === 'list' ? '<div id="filter-config-list-sets" class="flex flex-wrap items-center gap-3 mt-2 border-b border-theme"></div>' : ''}
             <div id="filter-config-rows-${kind}" class="filter-config-options filter-pill-group flex flex-wrap gap-1.5 mt-2"></div>
         </div>`;
     };
@@ -1778,6 +2056,8 @@ function renderFilterConfigPanel(existingFilter) {
         </div>
     `;
 
+    _renderFilterConfigListSets();
+    _bindFilterConfigListSets();
     ['list', 'tag', 'people'].forEach(kind => _bindFilterConfigRows(kind));
 
     const waitingBtn = document.getElementById('filter-config-waiting');
@@ -1795,8 +2075,8 @@ function renderFilterConfigPanel(existingFilter) {
     const delBtn = document.getElementById('filter-delete-inline-btn');
     if (delBtn) {
         delBtn.classList.toggle('hidden', isNew);
-        delBtn.classList.remove('bg-red-600', 'border-red-600', 'text-white');
-        delBtn.classList.add('border-red-500', 'text-red-500', 'hover:bg-red-50');
+        delBtn.classList.remove('text-red-500');
+        delBtn.classList.add('text-theme-muted', 'hover:text-red-500');
         delBtn.title = '删除过滤器';
     }
 
@@ -1900,7 +2180,9 @@ function saveFilterInput() {
     }
 
     // 清单 / 标签 / 联系人选择态存于 _filterConfigPicks（面板搜索重绘行区也不丢失）
+    normalizeListSelectionState(_filterListSelectionState(), { dropInvalid: false });
     const listIds = Array.from(_filterConfigPicks.list);
+    const folderIds = Array.from(_filterConfigPicks.folder);
     const tagIds = Array.from(_filterConfigPicks.tag);
     const peopleIds = Array.from(_filterConfigPicks.people);
     const waitingOnly = _filterConfigPicks.waiting === true;
@@ -1913,6 +2195,7 @@ function saveFilterInput() {
 
     const conditions = {
         listIds: listIds,
+        folderIds: folderIds,
         tagIds: tagIds,
         peopleIds: peopleIds,
         waitingOnly: waitingOnly,
@@ -1981,16 +2264,16 @@ function deleteFilterInput() {
     filterDeleteConfirming = filterId;
     const btn = document.getElementById('filter-delete-inline-btn');
     if (btn) {
-        btn.classList.add('bg-red-600', 'border-red-600', 'text-white');
-        btn.classList.remove('border-red-500', 'text-red-500', 'hover:bg-red-50');
+        btn.classList.add('text-red-500');
+        btn.classList.remove('text-theme-muted', 'hover:text-red-500');
         btn.title = '确认删除';
     }
 
     setTimeout(() => {
         filterDeleteConfirming = null;
         if (btn) {
-            btn.classList.remove('bg-red-600', 'border-red-600', 'text-white');
-            btn.classList.add('border-red-500', 'text-red-500', 'hover:bg-red-50');
+            btn.classList.remove('text-red-500');
+            btn.classList.add('text-theme-muted', 'hover:text-red-500');
             btn.title = '删除过滤器';
         }
     }, 3000);

@@ -1761,8 +1761,8 @@ function renderTaskTemplatesView(container) {
     const isMobile = typeof isMobileView === 'function' && isMobileView();
     const searchVisible = _tplPageSearchVisible;
     const searchBtnClass = searchVisible
-        ? 'bg-cyan-500 text-white'
-        : 'border-2 border-cyan-500 text-cyan-500 hover:bg-cyan-500 hover:text-white';
+        ? 'bg-cyan-500 text-white active:bg-cyan-600 active:scale-95'
+        : 'border-2 border-cyan-500 text-cyan-500 hover:bg-cyan-500 hover:text-white active:bg-cyan-600 active:scale-95';
     const header = isMobile
         ? '<div class="flex items-center justify-between px-4 py-3 border-b border-theme/30 flex-shrink-0 gap-3">' +
               '<div class="flex items-center gap-2 min-w-0">' +
@@ -1817,7 +1817,7 @@ function _tplPageHeaderButtons(searchBtnClass) {
             '<i class="fas fa-search"></i>' +
         '</button>' +
         (typeof groupManagerButtonHtml === 'function' ? groupManagerButtonHtml('template') : '') +
-        '<button type="button" onclick="onTplPlusClick(this)" class="w-10 h-10 rounded-full border-2 border-purple-500 text-purple-500 flex items-center justify-center hover:bg-purple-500 hover:text-white transition" title="新建模板">' +
+        '<button type="button" onclick="onTplPlusClick(this)" class="w-10 h-10 rounded-full border-2 border-purple-500 text-purple-500 flex items-center justify-center hover:bg-purple-500 hover:text-white active:bg-purple-600 active:scale-95 transition" title="新建模板">' +
             '<i class="fas fa-plus"></i>' +
         '</button>' +
         '<button type="button" onclick="closeTaskTemplatesView()" class="w-10 h-10 rounded-full border-2 border-slate-400 text-slate-500 flex items-center justify-center hover:bg-slate-400 hover:text-white active:bg-slate-500 active:scale-95 transition" title="返回">' +
@@ -1932,7 +1932,7 @@ function _renderTaskTemplatesList() {
                 '<span class="text-xs text-theme-muted flex-shrink-0">' + sec.items.length + '</span>' +
             '</div>' +
             (sec.isDefault ? '' :
-                '<button type="button" onclick="event.stopPropagation();openTplGroupPicker(\'' + sec.id + '\',this)" class="w-7 h-7 rounded-lg flex items-center justify-center text-theme-muted hover:bg-theme-tertiary hover:text-accent flex-shrink-0" title="新建到此分组"><i class="fas fa-plus text-xs"></i></button>') +
+                '<button type="button" onclick="event.stopPropagation();openTplGroupPicker(\'' + sec.id + '\',this)" class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-accent transition flex-shrink-0" title="新建到此分组"><i class="fas fa-plus text-sm"></i></button>') +
         '</div>';
         const rows = sec.items.map(function (tpl) { return _renderTaskTemplateRow(tpl, false); }).join('');
         const body = collapsed ? ''
@@ -1996,17 +1996,17 @@ function _renderTaskTemplateRow(tpl, searching) {
     let prevSame = -1, nextSame = -1;
     for (let k = idx - 1; k >= 0; k--) { if (gids[k] === gid) { prevSame = k; break; } }
     for (let k = idx + 1; k < gids.length; k++) { if (gids[k] === gid) { nextSame = k; break; } }
-    const actionBase = 'w-8 h-8 rounded-lg flex items-center justify-center transition flex-shrink-0';
-    const editCls = actionBase + ' tone-outline-accent';
-    const copyCls = actionBase + ' tone-outline-emerald';
-    const sortCls = actionBase + ' tone-outline-sky';
-    const useCls = 'px-2.5 py-1.5 text-xs rounded-lg tone-outline-purple transition flex-shrink-0';
+    const actionBase = 'w-8 h-8 flex items-center justify-center transition flex-shrink-0';
+    const editCls = actionBase + ' text-theme-muted hover:text-theme-primary';
+    const copyCls = actionBase + ' text-theme-muted hover:text-theme-primary';
+    const sortCls = actionBase + ' text-theme-muted hover:text-theme-primary';
+    const useCls = actionBase + ' text-theme-muted hover:text-accent';
     const disabledUp = searching || prevSame === -1;
     const disabledDown = searching || nextSame === -1;
     const confirming = _tplRowDeleteConfirmId === tpl.id;
     const deleteCls = actionBase + (confirming
-        ? ' tone-solid-red'
-        : ' tone-outline-red');
+        ? ' text-red-500'
+        : ' text-theme-muted hover:text-red-500');
 
     return `<div class="tpl-manage-row relative flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 py-2.5 px-3 rounded-r-lg ${quadColors.bg} hover:opacity-80 transition cursor-pointer group"
             data-tpl-id="${tpl.id}"
@@ -2037,7 +2037,7 @@ function _renderTaskTemplateRow(tpl, searching) {
             <button type="button" class="${copyCls}" title="复制" onclick="duplicateTaskTemplateAndOpen('${tpl.id}')"><i class="fas fa-copy text-sm"></i></button>
             <button type="button" class="${sortCls}${disabledUp ? ' opacity-30 pointer-events-none' : ''}" title="上移" onclick="moveTaskTemplate('${tpl.id}',-1)"><i class="fas fa-arrow-up text-sm"></i></button>
             <button type="button" class="${sortCls}${disabledDown ? ' opacity-30 pointer-events-none' : ''}" title="下移" onclick="moveTaskTemplate('${tpl.id}',1)"><i class="fas fa-arrow-down text-sm"></i></button>
-            <button type="button" onclick="openTaskTemplateUsePopover('${tpl.id}', this)" class="${useCls}" title="使用此模板">使用</button>
+            <button type="button" onclick="openTaskTemplateUsePopover('${tpl.id}', this)" class="${useCls}" title="使用此模板"><i class="fas fa-plus text-sm"></i></button>
             <button type="button" class="${deleteCls}" title="${confirming ? '确认删除' : '删除'}" onclick="requestDeleteTaskTemplate('${tpl.id}')"><i class="fas fa-trash text-sm"></i></button>
         </div>
     </div>`;

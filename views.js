@@ -291,8 +291,12 @@ function renderView() {
     // 清空底部导航栏（由各视图自行填充）
     const navBar = document.getElementById('view-nav-bar');
     if (navBar) navBar.innerHTML = '';
-    // 离开摘要页时停止彗星动画，防止 rAF 泄漏
-    if (currentView !== 'summary') stopSummaryCometAnimation();
+    // 离开摘要页时停止彗星动画，防止 rAF 泄漏；导出浮层是 body 级元素，一并关闭
+    if (currentView !== 'summary') {
+        stopSummaryCometAnimation();
+        if (typeof closeSummaryExportMenu === 'function') closeSummaryExportMenu();
+        if (typeof closeSummaryPillMenu === 'function') closeSummaryPillMenu();
+    }
 
     switch (currentView) {
         case 'task':

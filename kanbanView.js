@@ -1257,7 +1257,7 @@ function deleteKanbanGroup(listId, groupId) {
     const delBtn = menu && Array.from(menu.querySelectorAll('button')).find(b => b.querySelector('.fa-trash'));
     if (delBtn) {
         const confirmBtn = document.createElement('button');
-        confirmBtn.className = 'w-full text-left px-3 py-2 flex items-center gap-2 transition text-white bg-red-500 hover:bg-red-600';
+        confirmBtn.className = 'w-full text-left px-3 py-2 flex items-center gap-2 transition tone-solid-red';
         confirmBtn.innerHTML = '<i class="fas fa-trash w-4 text-center"></i><span>确认删除</span>';
         confirmBtn.onclick = (e) => { e.stopPropagation(); deleteKanbanGroup(listId, groupId); };
         delBtn.parentNode.replaceChild(confirmBtn, delBtn);
@@ -1574,7 +1574,7 @@ function renderKanbanGroupConfigPanel() {
                 ${isUngrouped
                     ? `<span class="flex-1 text-sm text-theme-primary font-medium">${name}</span>`
                     : `<input id="kginput-${token}" type="text" value="${escapeHtml(name)}" placeholder="分组名称" onblur="kanbanGroupCfgRename('${token}', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); this.blur();}" class="flex-1 px-2 py-1 text-sm rounded bg-theme-secondary text-theme-primary border border-theme focus:outline-none focus:border-accent" />`}
-                ${isUngrouped ? '' : `<button onclick="kanbanGroupCfgDelete('${token}')" onmousedown="event.preventDefault()" class="kg-del-btn w-7 h-7 rounded hover:bg-red-500/10 flex items-center justify-center" title="删除分组"><i class="fas fa-trash text-xs"></i></button>`}
+                ${isUngrouped ? '' : `<button onclick="kanbanGroupCfgDelete('${token}')" onmousedown="event.preventDefault()" class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-red-500 transition" title="删除分组"><i class="fas fa-trash text-sm"></i></button>`}
             </div>`;
     });
     body.innerHTML = html || '<div class="text-center text-theme-muted text-sm py-6">暂无分组</div>';

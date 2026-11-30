@@ -87,6 +87,7 @@ function initUserActivityTracking() {
 initUserActivityTracking();
 
 // ==================== 键盘快捷键 ====================
+// 仅保留 Esc 关闭页面；Space/Enter 等会改变番茄运行状态的快捷键已移除（易误触）
 document.addEventListener('keydown', function(e) {
     // 仅在番茄页面可见时响应
     const pomodoroPage = document.getElementById('pomodoro-page');
@@ -107,43 +108,6 @@ document.addEventListener('keydown', function(e) {
         }
         e.preventDefault();
         closePomodoroPage();
-        return;
-    }
-
-    // End_Settlement 状态的特殊键盘约束
-    if (pomodoroState.state === 'end_settlement') {
-        // Space/Enter = 计入任务并结束（仅当按钮可见时）
-        if (e.key === ' ' || e.key === 'Enter') {
-            e.preventDefault();
-            const btnSaveTime = document.getElementById('btn-save-time');
-            if (btnSaveTime && !btnSaveTime.classList.contains('hidden')) {
-                handleSaveTime();
-            }
-            return;
-        }
-        return;
-    }
-    
-    // Space 主操作快捷键
-    if (e.key === ' ') {
-        e.preventDefault();
-        switch (pomodoroState.state) {
-            case 'idle':
-                handleStartFocus();
-                break;
-            case 'focusing':
-                handlePause();
-                break;
-            case 'pause':
-                handleResume();
-                break;
-            case 'resting':
-                handleSkipRest();
-                break;
-            case 'completed':
-                handleClickRest();
-                break;
-        }
     }
 });
 
@@ -4142,8 +4106,8 @@ function renderStatsRecords() {
                 '<div class="flex items-center justify-between">' +
                 '<span class="text-sm text-theme-secondary"><i class="fas fa-clock mr-1"></i>' + startStr + ' - ' + endStr + '</span>' +
                 '<div class="flex items-center gap-1 flex-shrink-0">' +
-                '<button onclick="event.stopPropagation(); deletePomodoroRecord(' + recordIdx + ')" class="' + (pomodoroRecordDeleteConfirmingIdx === recordIdx ? 'flex text-red-500' : 'hidden group-hover:flex text-theme-muted hover:text-accent') + ' items-center justify-center w-5 h-5 rounded hover:bg-theme-primary transition" title="' + (pomodoroRecordDeleteConfirmingIdx === recordIdx ? '再次单击确认删除' : '删除') + '"><i class="fas fa-trash text-xs"></i></button>' +
-                '<button onclick="event.stopPropagation(); openRelinkTaskPanel(' + recordIdx + ')" class="hidden group-hover:flex items-center justify-center w-5 h-5 rounded hover:bg-theme-primary text-theme-muted hover:text-accent transition" title="关联任务"><i class="fas fa-link text-xs"></i></button>' +
+                '<button onclick="event.stopPropagation(); deletePomodoroRecord(' + recordIdx + ')" class="' + (pomodoroRecordDeleteConfirmingIdx === recordIdx ? 'flex text-red-500' : 'hidden group-hover:flex text-theme-muted hover:text-red-500') + ' items-center justify-center w-5 h-5 transition" title="' + (pomodoroRecordDeleteConfirmingIdx === recordIdx ? '再次单击确认删除' : '删除') + '"><i class="fas fa-trash text-xs"></i></button>' +
+                '<button onclick="event.stopPropagation(); openRelinkTaskPanel(' + recordIdx + ')" class="hidden group-hover:flex items-center justify-center w-5 h-5 text-theme-muted hover:text-theme-primary transition" title="关联任务"><i class="fas fa-link text-xs"></i></button>' +
                 '<span class="text-xs text-theme-muted">' + duration + 'm</span>' +
                 '</div></div>' +
                 '<div class="flex items-center gap-2 mt-0.5">' +

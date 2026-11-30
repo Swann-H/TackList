@@ -721,7 +721,7 @@ function showQuadrantStagnationModal(task, days, totalCount) {
             <button class="stagnation-focus-btn toast-btn toast-btn-primary relative z-10">开始专注</button>
             <button class="stagnation-dismiss-btn toast-btn toast-btn-ghost relative z-10">稍后</button>
         </div>
-        <div class="absolute bottom-0 left-0 h-1 ${theme.bg} opacity-80"
+        <div class="toast-progress absolute bottom-0 left-0 h-1 ${theme.bg} opacity-80"
              style="animation: progressShrink ${duration}ms linear forwards;">
         </div>
     `;
@@ -729,12 +729,42 @@ function showQuadrantStagnationModal(task, days, totalCount) {
     container.appendChild(toast);
 
     let isRemoved = false;
+    // 倒计时 + 悬停暂停：与 utils.js _toast 内核同口径。
+    // 鼠标停留在卡片上时停表（进度条由 .toast-paused 一起暂停），移出后按剩余时长继续，
+    // 避免用户正在阅读任务名时卡片自动消失。
+    let autoRemoveTimer = null;
+    let remaining = duration;
+    let startedAt = 0;
+
+    function scheduleAutoRemove() {
+        if (isRemoved) return;
+        startedAt = Date.now();
+        autoRemoveTimer = setTimeout(() => {
+            autoRemoveTimer = null;
+            removeToast();
+        }, remaining);
+    }
+
     function removeToast() {
         if (isRemoved) return;
         isRemoved = true;
+        if (autoRemoveTimer) { clearTimeout(autoRemoveTimer); autoRemoveTimer = null; }
         toast.classList.add('quest-toast-out');
         setTimeout(() => toast.remove(), 400);
     }
+
+    toast.addEventListener('mouseenter', () => {
+        if (isRemoved || !autoRemoveTimer) return;
+        clearTimeout(autoRemoveTimer);
+        autoRemoveTimer = null;
+        remaining = Math.max(600, remaining - (Date.now() - startedAt));
+        toast.classList.add('toast-paused');
+    });
+    toast.addEventListener('mouseleave', () => {
+        if (isRemoved || autoRemoveTimer) return;
+        toast.classList.remove('toast-paused');
+        scheduleAutoRemove();
+    });
 
     toast.querySelector('.stagnation-promote-btn').addEventListener('click', () => {
         clearTimeout(autoRemoveTimer);
@@ -751,9 +781,7 @@ function showQuadrantStagnationModal(task, days, totalCount) {
         removeToast();
     });
 
-    const autoRemoveTimer = setTimeout(() => {
-        removeToast();
-    }, duration);
+    scheduleAutoRemove();
 }
 
 function promoteStagnantTask(taskId) {

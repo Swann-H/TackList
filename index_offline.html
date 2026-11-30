@@ -677,6 +677,65 @@
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
         }
+        /* ---- 侧栏选中高亮滑动指示条（与视图切换 #view-tab-indicator 同款） ----
+           开启「界面交互动效」（body.fx-smooth）且恰好只有一个激活项时，
+           胶囊底 + 左缘竖条改由 #sidebar-indicator 承担，在固定项 / 清单 / 联系人 /
+           标签 / 过滤器之间切换时从旧条目平滑滑到新条目；同时高亮多项（如多选标签）
+           时 JS 会关闭 body.sidebar-indicator-on，自动退回上面的逐项底色。
+           指示条绝对定位于 #sidebar-scroll（内容坐标），随侧栏滚动自然跟随。 */
+        #sidebar-scroll { position: relative; }
+        body.fx-smooth #sidebar-scroll button { position: relative; z-index: 1; }
+        /* 非动效态不渲染（JS 会把指示条从 DOM 移除，此处兜底防止残留） */
+        #sidebar-indicator { display: none; }
+        body.fx-smooth #sidebar-indicator {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 0;
+            pointer-events: none;
+            border-radius: 0.5rem;
+            background-color: var(--accent-bg, #eff6ff);
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+            transition: transform 0.22s ease, width 0.22s ease, height 0.22s ease;
+        }
+        body.fx-smooth #sidebar-indicator.fx-no-trans { transition: none; }
+        /* 竖条跟随指示条一起滑动 */
+        body.fx-smooth #sidebar-indicator::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 3px;
+            height: 60%;
+            min-height: 14px;
+            border-radius: 0 2px 2px 0;
+            background: var(--accent-color, #3b82f6);
+            pointer-events: none;
+        }
+        /* 指示条存在时，激活项自身不再画胶囊底 / 竖条（避免双层） */
+        body.fx-smooth.sidebar-indicator-on #sidebar .sidebar-active,
+        body.fx-smooth.sidebar-indicator-on #sidebar .sidebar-active:hover {
+            background-color: transparent !important;
+            background-image: none !important;
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+        }
+        body.fx-smooth.sidebar-indicator-on #sidebar .sidebar-active::before { display: none; }
+        /* 背景图模式：指示条沿用激活项的玻璃底（主题面层遮罩 + accent 叠加 + 模糊） */
+        body.fx-smooth.has-bg-image #sidebar-indicator {
+            background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.92);
+            background-image: linear-gradient(
+                color-mix(in srgb, var(--accent-color, #3b82f6) 10%, transparent),
+                color-mix(in srgb, var(--accent-color, #3b82f6) 10%, transparent));
+            backdrop-filter: blur(var(--bg-blur, 12px));
+            -webkit-backdrop-filter: blur(var(--bg-blur, 12px));
+        }
+        html[data-blur="off"] body.fx-smooth.has-bg-image #sidebar-indicator {
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+        }
 
         /* ---- 侧栏分组标题吸顶（清单 / 外部日历 / 标签 / 过滤器） ---- */
         /* ① padding-bottom 取代 mb-2：下方留白也在遮罩范围内，滚过的条目不会从缝隙里露出来。
@@ -1174,25 +1233,24 @@
             position: absolute;
             top: 50%;
             transform: translateY(-50%);
-            width: 28px;
-            height: 28px;
+            width: 32px;
+            height: 32px;
             display: flex;
             align-items: center;
             justify-content: center;
             border: none;
             background: transparent;
-            border-radius: 9999px;
             color: var(--text-secondary);
             cursor: pointer;
             opacity: 0;
-            transition: opacity 0.15s, background 0.15s, color 0.15s;
-            font-size: 0.95rem;
+            transition: opacity 0.15s, color 0.15s;
+            font-size: 14px;
         }
         .cd-card:hover .cd-icon-btn {
             opacity: 1;
         }
         .cd-icon-btn:hover {
-            background: var(--bg-tertiary);
+            color: var(--text-primary);
         }
         .cd-pin-btn {
             left: 0.3rem;
@@ -1915,9 +1973,14 @@
             opacity: 1;
         }
 
-        /* 命令面板候选浮层：悬浮于输入框上方（仿输入法候选词），出现/消失不改变命令输入框位置 */
+        /* 命令面板候选浮层：悬浮于输入框上方（仿输入法候选词），出现/消失不改变命令输入框位置。
+           阴影只向上投射：候选面板下缘距输入框仅 8px，向下偏移的阴影会压到输入框/分隔线上。 */
         #command-palette-candidates:not(.hidden) {
             animation: cmdPalCandidatesIn 0.14s ease-out;
+            box-shadow: 0 -10px 24px -12px rgb(0 0 0 / 0.18), 0 -2px 8px -4px rgb(0 0 0 / 0.06);
+        }
+        [data-theme="dark"] #command-palette-candidates:not(.hidden) {
+            box-shadow: 0 -10px 26px -12px rgb(0 0 0 / 0.55), 0 -2px 8px -4px rgb(0 0 0 / 0.3);
         }
         @keyframes cmdPalCandidatesIn {
             from { opacity: 0; transform: translateY(4px); }
@@ -1989,7 +2052,7 @@
             box-shadow: var(--shadow-sm), 0 0 0 1px var(--border-color);
         }
 
-        /* 大类交界分隔：仅「外观 / 任务习惯 / 番茄专注 / 通知与日历 / 数据与系统」5 组交界（4 处） */
+        /* 大类交界分隔：仅「外观与显示 / 任务与效率 / 专注与提醒 / 数据与系统」4 组交界（3 处） */
         #settings-content-scroll .settings-group-start {
             border-top: 1px solid var(--border-color);
             margin-top: 32px; padding-top: 28px;
@@ -2782,8 +2845,33 @@
             border-radius: 0;
             z-index: 1;
         }
-        .task-list-group-header:hover {
+        .task-list-group-header:hover > * {
             opacity: 0.8;
+        }
+        /* ---- 任务视图分组标题吸顶（参考侧栏清单/标签分组标题） ----
+           ① 分组标题 sticky 在其所属分组容器内，滚动时贴住 .task-list-view 视口上沿；
+              滚到下一分组时被顶走，形成"当前分组标题常驻"。
+           ② mb-2 改由 padding-bottom 承担：留白也落在标题底色内，滚过的任务行不会从缝隙露出。
+           ③ 底色与任务卡片同源（--bg-secondary），保证遮住下方行而不产生色块断层。 */
+        .task-list-group-header {
+            position: sticky;
+            top: 0;
+            z-index: 3;
+            margin-bottom: 0 !important;
+            padding: 0.25rem 0 0.5rem;
+            background: var(--bg-secondary, #ffffff);
+        }
+        /* 背景图模式：与侧栏分组标题口径一致（透明 + 毛玻璃），不压出实色块 */
+        body.has-bg-image .task-list-group-header {
+            background: transparent !important;
+            backdrop-filter: blur(var(--bg-blur, 12px));
+            -webkit-backdrop-filter: blur(var(--bg-blur, 12px));
+        }
+        /* blur=0：关闭毛玻璃，底色提到 0.92 保证遮住滚过的任务行 */
+        html[data-blur="off"] body.has-bg-image .task-list-group-header {
+            background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.92) !important;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
         }
 
         /* 隐藏时间输入框的原生时钟图标，使用自定义15分钟步进选择器替代 */
@@ -2964,6 +3052,33 @@
         }
         .header-more-group.align-right .header-more-pop { left: auto; right: 0; }
         .header-more-group.more-open .header-more-pop { transition-delay: 0s, 0s, 0s; }
+
+        /* ===== 摘要导出面板：与主视图「更多」一致的悬浮展开/收起 ===== */
+        .summary-export-group { position: relative; }
+        .summary-export-pop {
+            position: absolute;
+            top: 100%;
+            /* 导出按钮是三个 40px 圆钮中的第一个：右移 96px 与「复制」右缘对齐，避免窄屏向左溢出 */
+            right: -96px;
+            left: auto;
+            padding-top: 8px;
+            z-index: 60;
+            opacity: 0;
+            visibility: hidden;
+            transform: translateY(-4px);
+            pointer-events: none;
+            transition: opacity .14s ease, transform .14s ease, visibility 0s linear .24s;
+        }
+        .summary-export-group:hover .summary-export-pop,
+        .summary-export-group.more-open .summary-export-pop {
+            opacity: 1;
+            visibility: visible;
+            transform: translateY(0);
+            pointer-events: auto;
+            transition-delay: .15s, .15s, 0s;
+        }
+        .summary-export-group.more-open .summary-export-pop { transition-delay: 0s, 0s, 0s; }
+
         #mobile-more-menu {
             min-width: 190px;
             max-height: calc(100vh - 100px);
@@ -4232,7 +4347,8 @@
             body.fx-smooth #task-detail-panel.panel-fade-in,
             body.fx-smooth #task-detail-panel.panel-fade-out { animation: none !important; }
             body.fx-smooth #main-content,
-            body.fx-smooth #view-tab-indicator { transition: none !important; }
+            body.fx-smooth #view-tab-indicator,
+            body.fx-smooth #sidebar-indicator { transition: none !important; }
         }
         /* ==================== 功能页过渡动画（fx-feature：番茄专注/正念小事/答案之书） ==================== */
         /* 景深骨架：主内容后退变暗（transform+opacity 走合成层，禁止 filter/box-shadow 动画）。
@@ -4461,6 +4577,11 @@
         .holiday-toolbar { background: transparent; border: 1px solid var(--border-color, #e5e7eb); }
         /* 每条节假日行：去掉黑色底，透明 + 边框，透出毛玻璃背景 */
         .holiday-section { background: transparent; }
+        /* 行内操作钮：默认隐藏，行 hover / 键盘聚焦时显示；触屏无 hover 时常显 */
+        .holiday-row-actions { opacity: 0; pointer-events: none; transition: opacity .15s ease; }
+        .holiday-section:hover .holiday-row-actions,
+        .holiday-section:focus-within .holiday-row-actions { opacity: 1; pointer-events: auto; }
+        @media (hover: none) { .holiday-row-actions { opacity: 1; pointer-events: auto; } }
         /* 外部日历订阅视图：与节假日视图同机制——容器（.holiday-view-container）整体毛玻璃，
            强度跟随全局「毛玻璃强度」设置（--bg-blur）；卡片透明 + 边框（复用 .holiday-section），
            不再自带局部毛玻璃/底色，观感与「设置节假日与调休」界面一致 */
@@ -4974,6 +5095,7 @@ padding-bottom: 80px;
 /* 数值卡片：移动端改为 2 列网格，避免一行过挤（§5.8） */
 .summary-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px 8px !important; }
 .summary-container select { font-size: 13px !important; padding: 6px 8px !important; max-width: 46vw; }
+.summary-container button.summary-filter-select { font-size: 13px !important; padding: 6px 28px 6px 8px !important; max-width: 46vw; }
 .summary-container > div:nth-child(2) {
 flex-direction: column;
 overflow-y: auto;
@@ -4982,6 +5104,20 @@ gap: 12px !important;
 }
 .summary-container > div:nth-child(2) > div:first-child { width: 100% !important; flex: none !important; }
 #summary-content-scroll { flex: none !important; min-height: 50vh; }
+/* 移动端外层容器滚动：标题与操作按钮吸顶常驻 */
+.summary-right-header {
+position: sticky;
+top: 0;
+z-index: 12;
+background-color: var(--bg-secondary);
+border-top-left-radius: 0.75rem;
+border-top-right-radius: 0.75rem;
+}
+body.has-bg-image .summary-right-header {
+background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.92) !important;
+backdrop-filter: blur(var(--bg-blur, 12px));
+-webkit-backdrop-filter: blur(var(--bg-blur, 12px));
+}
 .summary-container h1.text-2xl { font-size: 20px !important; }
 
 /* ---- 5.11 番茄专注页 ---- */
@@ -5966,10 +6102,10 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                 <div id="detail-action-row-main" class="flex gap-2" data-page-node-id="415tiRugS6TBHV1CLMyhu4">
                     <!-- 开始专注：图标改为与侧边栏「番茄专注」（#sidebar-pomodoro-btn）一致的实心时钟
                          （fas fa-clock），始终实心，不再用 .pomodoro-focus-btn 的描边↔实心双图标机制 -->
-                    <button type="button" onclick="exitDetailWriteMode();startPomodoroForTaskFromDetail()" id="detail-focus-btn" class="wm-circle flex-1 px-4 py-2 border border-green-500 text-green-500 rounded-lg hover:bg-green-50 transition text-sm flex items-center justify-center" data-page-node-id="eqlQf4AVzFqh9FmYY0dOD6" title="开始专注">
+                    <button type="button" onclick="exitDetailWriteMode();startPomodoroForTaskFromDetail()" id="detail-focus-btn" class="wm-circle flex-1 px-4 py-2 rounded-lg tone-outline-green transition text-sm flex items-center justify-center" data-page-node-id="eqlQf4AVzFqh9FmYY0dOD6" title="开始专注">
                         <i class="fas fa-clock mr-1"></i><span class="wm-hide">开始专注</span>
                     </button>
-                    <button type="button" onclick="exitDetailWriteMode();deleteTaskFromDetail()" id="detail-delete-btn" class="wm-circle flex-1 px-4 py-2 border border-red-500 text-red-500 rounded-lg hover:bg-red-50 transition text-sm flex items-center justify-center" data-page-node-id="5CfmqR2lRBJdCBfGdcpJj7" title="删除任务">
+                    <button type="button" onclick="exitDetailWriteMode();deleteTaskFromDetail()" id="detail-delete-btn" class="wm-circle flex-1 px-4 py-2 rounded-lg tone-outline-red transition text-sm flex items-center justify-center" data-page-node-id="5CfmqR2lRBJdCBfGdcpJj7" title="删除任务">
                         <i class="fas fa-trash"></i><span id="detail-delete-label" class="wm-hide">删除任务</span>
                     </button>
                 </div>
@@ -6055,15 +6191,15 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                         <!-- 主操作按钮行 -->
                         <div id="pomodoro-main-btns" class="flex justify-center gap-3" data-page-node-id="S5R0eWYZhomeMzUkjo5Lf2">
                             <!-- Idle: 开始专注 -->
-                            <button onclick="handleStartFocus()" id="btn-start-focus" class="px-8 py-3 bg-white rounded-full font-medium hover:bg-gray-100 transition shadow-lg" style="color: #3b82f6" title="开始专注 (Space)" data-page-node-id="QD9k4bCmx5xQOAJOSEGeK4">
+                            <button onclick="handleStartFocus()" id="btn-start-focus" class="px-8 py-3 bg-white rounded-full font-medium hover:bg-gray-100 transition shadow-lg" style="color: #3b82f6" data-page-node-id="QD9k4bCmx5xQOAJOSEGeK4">
                                 <i class="fas fa-play mr-2" data-page-node-id="lDDAyJiTjpB7PTgNGDUF5E"></i>开始专注
                             </button>
                             <!-- Focusing: 暂停 -->
-                            <button onclick="handlePause()" id="btn-pause" class="px-8 py-3 bg-white rounded-full font-medium hover:bg-gray-100 transition shadow-lg hidden" style="color: #3b82f6" title="暂停 (Space)" data-page-node-id="i5XlgKpBBGVqKnwmDn4Q0a">
+                            <button onclick="handlePause()" id="btn-pause" class="px-8 py-3 bg-white rounded-full font-medium hover:bg-gray-100 transition shadow-lg hidden" style="color: #3b82f6" data-page-node-id="i5XlgKpBBGVqKnwmDn4Q0a">
                                 <i class="fas fa-pause mr-2" data-page-node-id="EmB4LX70jHENIngViCf80j"></i>暂停
                             </button>
                             <!-- Pause: 恢复专注 -->
-                            <button onclick="handleResume()" id="btn-resume" class="px-8 py-3 bg-white rounded-full font-medium hover:bg-gray-100 transition shadow-lg hidden" style="color: #3b82f6" title="恢复专注 (Space)" data-page-node-id="LxRw6iLZhU3ASGGeChn479">
+                            <button onclick="handleResume()" id="btn-resume" class="px-8 py-3 bg-white rounded-full font-medium hover:bg-gray-100 transition shadow-lg hidden" style="color: #3b82f6" data-page-node-id="LxRw6iLZhU3ASGGeChn479">
                                 <i class="fas fa-play mr-2" data-page-node-id="hRmEWebO4cEFjvfgC2VBw8"></i>恢复专注
                             </button>
                             <!-- Pause/Resting: 结束 -->
@@ -6071,21 +6207,21 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                 <i class="fas fa-stop mr-2" data-page-node-id="GASPU9kVTCxA1ubf1WynPd"></i>结束
                             </button>
                             <!-- Completed: 开始休息 -->
-                            <button onclick="handleClickRest()" id="btn-start-rest" class="px-5 py-2.5 bg-white rounded-full font-medium hover:bg-gray-100 transition shadow-lg text-sm hidden" style="color: #2D795C" title="开始休息 (Space)" data-page-node-id="K78BH3v2RhTkn4mvcwck0C">
+                            <button onclick="handleClickRest()" id="btn-start-rest" class="px-5 py-2.5 bg-white rounded-full font-medium hover:bg-gray-100 transition shadow-lg text-sm hidden" style="color: #2D795C" data-page-node-id="K78BH3v2RhTkn4mvcwck0C">
                                 <i class="fas fa-mug-hot mr-1" data-page-node-id="I6XGihI0tF0UdqeGuwxYAC"></i>开始休息
                             </button>
                             <!-- Completed/Resting: 跳过休息 -->
-                            <button onclick="handleSkipRest()" id="btn-skip-rest" class="px-5 py-2.5 bg-white/20 text-white rounded-full font-medium hover:bg-white/30 transition text-sm hidden" title="跳过休息 (Space)" data-page-node-id="h6z92OAYRPuLDU8yBgmYYD">
+                            <button onclick="handleSkipRest()" id="btn-skip-rest" class="px-5 py-2.5 bg-white/20 text-white rounded-full font-medium hover:bg-white/30 transition text-sm hidden" data-page-node-id="h6z92OAYRPuLDU8yBgmYYD">
                                 <i class="fas fa-forward mr-1" data-page-node-id="nsHDHQowxcnxn5qNxCEcxF"></i>跳过休息
                             </button>
                         </div>
                         <!-- End_Settlement: 结算按钮组 -->
                         <div id="pomodoro-settlement-btns" class="hidden flex flex-col items-center gap-2 w-full max-w-xs" data-page-node-id="EhnFP8TOGDGkKY2IS0Va0D">
                             <p id="settlement-info-text" class="text-white/70 text-sm mb-1" data-page-node-id="1vNeZSZZG34J4P9i0gfygm"></p>
-                            <button onclick="handleSaveTime()" id="btn-save-time" class="w-full px-4 py-2.5 bg-accent text-white rounded-lg hover:bg-accent-hover transition text-sm font-medium hidden" title="计入任务并结束 (Space/Enter)" data-page-node-id="5F5pBU2U5IQX3Bqg8FpXAf">
+                            <button onclick="handleSaveTime()" id="btn-save-time" class="w-full px-4 py-2.5 bg-accent text-white rounded-lg hover:bg-accent-hover transition text-sm font-medium hidden" data-page-node-id="5F5pBU2U5IQX3Bqg8FpXAf">
                                 <i class="fas fa-check mr-2" data-page-node-id="n0llNAtJVA6VFLVBgbheR5"></i>计入任务并结束
                             </button>
-                            <button onclick="handleDropAll()" id="btn-drop-all" class="w-full px-4 py-2.5 bg-red-500 text-white rounded-lg hover:bg-red-600 transition text-sm font-medium" data-page-node-id="8gDlDM1fkPZyeHMpc4WE7L">
+                            <button onclick="handleDropAll()" id="btn-drop-all" class="w-full px-4 py-2.5 tone-solid-red rounded-lg transition text-sm font-medium" data-page-node-id="8gDlDM1fkPZyeHMpc4WE7L">
                                 <i class="fas fa-trash mr-2" data-page-node-id="kbjhuWpDbLx4pEGGXT6030"></i>直接作废
                             </button>
                             <button onclick="handleCancelSettlement()" id="btn-cancel-settlement" class="text-white/60 hover:text-white text-sm transition mt-1" title="继续专注" data-page-node-id="sYIGooCaQTiJKLPKvGJQEc">
@@ -6429,7 +6565,7 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                     <p id="answer-book-hint" class="text-theme-secondary text-lg text-center" data-page-node-id="xPrtNEeXhP2DDOgtmrcy05">心中默念一个问题，然后点击书本翻开</p>
                     <p id="answer-book-revealed" class="text-theme-muted text-sm text-center mb-3 hidden" data-page-node-id="GHUmizqOJrBTaGi0xoR2rm">答案之书已为你揭示</p>
                     <div id="answer-book-buttons" class="flex gap-3 justify-center hidden" data-page-node-id="bksNpr2HFf1toIcm8YPhhs">
-                        <button onclick="askAgain()" class="px-6 py-2 border-2 border-amber-500 text-amber-600 rounded-xl font-medium hover:bg-amber-50 transition" data-page-node-id="n3M5hUsXtdus2miR28qPeI">
+                        <button onclick="askAgain()" class="px-6 py-2 rounded-xl tone-outline-amber font-medium transition" data-page-node-id="n3M5hUsXtdus2miR28qPeI">
                             <i class="fas fa-redo mr-2" data-page-node-id="N4008rBjL4vrHdfCDMpClF"></i>再问一次
                         </button>
                     </div>
@@ -6440,54 +6576,62 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
 
     <div id="settings-modal" class="fixed inset-0 modal-overlay z-50 hidden items-center justify-center" data-page-node-id="UG5XxqUrv9tvo7QqCvvMtP">
         <div class="bg-theme-secondary rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col mx-4 shadow-2xl" data-page-node-id="2f4hXYg8oHsmXRDCv4mzX6">
-            <div class="p-6 border-b border-theme flex items-center justify-between flex-shrink-0 bg-theme-secondary" data-page-node-id="z0rF9PCwjuFSmFqmcBPdLJ">
-                <div class="flex items-center gap-2" data-page-node-id="vFkxekYKMwIULytvFOG8ba">
-                    <h2 class="text-xl font-bold text-theme-primary" data-page-node-id="bDTH7QsW40Zq2ZsCNYBEPy"><i class="fas fa-cog text-theme-muted" data-page-node-id="gc2Brfq8dpPqsyPIBbqZx5"></i></h2>
-                    <h2 class="text-xl font-bold text-theme-primary" data-page-node-id="Aa0q49U9CexNQLng41aGVz">设置</h2>
+            <div class="border-b border-theme flex-shrink-0 bg-theme-secondary" data-page-node-id="z0rF9PCwjuFSmFqmcBPdLJ">
+                <div class="p-6 flex items-center justify-between" data-page-node-id="vFkxekYKMwIULytvFOG8ba">
+                    <div class="flex items-center gap-2 flex-shrink-0">
+                        <h2 class="text-xl font-bold text-theme-primary" data-page-node-id="bDTH7QsW40Zq2ZsCNYBEPy"><i class="fas fa-cog text-theme-muted" data-page-node-id="gc2Brfq8dpPqsyPIBbqZx5"></i></h2>
+                        <h2 class="text-xl font-bold text-theme-primary" data-page-node-id="Aa0q49U9CexNQLng41aGVz">设置</h2>
+                    </div>
+                    <div class="flex items-center justify-end gap-2 flex-1 min-w-0 ml-3">
+                        <div id="settings-search-bar" class="hidden relative flex-1 min-w-0" style="max-width: 14rem;">
+                            <input id="settings-search-input" type="text" placeholder="搜索设置项…" aria-label="搜索设置" autocomplete="off" spellcheck="false" oninput="onSettingsSearchInput(this.value);_syncSearchClearBtn(this)" class="w-full px-3 py-2 pr-9 border-2 border-theme rounded-lg bg-theme-secondary text-theme-primary text-sm focus:outline-none focus:border-accent">
+                            <button type="button" id="search-clear-settings-search-input" class="search-clear-btn hidden" title="清除搜索内容" aria-label="清除搜索内容" onmousedown="event.preventDefault()" onclick="clearSearchInput('settings-search-input')">
+                                <i class="fas fa-xmark text-xs"></i>
+                            </button>
+                        </div>
+                        <button type="button" id="settings-search-toggle" onclick="toggleSettingsSearch()" class="p-2 hover:bg-theme-tertiary rounded-lg transition flex-shrink-0" title="搜索设置" aria-label="搜索设置" aria-expanded="false">
+                            <i class="fas fa-search text-theme-muted"></i>
+                        </button>
+                        <button onclick="closeSettingsModal()" class="p-2 hover:bg-theme-tertiary rounded-lg transition flex-shrink-0" data-page-node-id="eypaXXVRXFfdqzMApXf8bJ">
+                            <i class="fas fa-times text-theme-muted" data-page-node-id="cScRX44FjfuVpGCUOly0XD"></i>
+                        </button>
+                    </div>
                 </div>
-                <button onclick="closeSettingsModal()" class="p-2 hover:bg-theme-tertiary rounded-lg transition" data-page-node-id="eypaXXVRXFfdqzMApXf8bJ">
-                    <i class="fas fa-times text-theme-muted" data-page-node-id="cScRX44FjfuVpGCUOly0XD"></i>
-                </button>
             </div>
             <div class="flex-1 flex overflow-hidden" data-page-node-id="0flCCWMc3bcBVJH3KuOPmy">
                 <!-- 左侧快速导航：窄屏（md 以下）隐藏 -->
                 <nav id="settings-nav" class="w-52 border-r border-theme p-3 overflow-y-auto hidden md:block flex-shrink-0" data-page-node-id="fVXncmbNgPW4bJGFHX1EPL">
                     <div class="space-y-4" data-page-node-id="e7ZQYV9dNkPdXelZwu0bFk">
                         <div data-page-node-id="8L40H5KM4U4c3ZdkjnXg9E">
-                            <div class="text-xs font-semibold text-theme-muted uppercase tracking-wide mb-2 px-2" data-page-node-id="hddfQ3vVyIRPnEPkaOyz64">外观</div>
+                            <div class="text-xs font-semibold text-theme-muted uppercase tracking-wide mb-2 px-2" data-page-node-id="hddfQ3vVyIRPnEPkaOyz64">外观与显示</div>
                             <ul class="space-y-1" data-page-node-id="zHl7VkYqedQcE9d171BxM2">
                                 <li data-page-node-id="WaCqHWvProHJWbTlvaYNAJ"><a data-target="settings-section-theme" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="euSIjpB7BKiC8MksZeu4u6">主题设置</a></li>
-                                <li data-page-node-id="BxICJN2ATcufhfOCAVinnm"><a data-target="settings-section-view" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="RgtZllMCYuUpUXF6PsqqTH">视图与外观</a></li>
+                                <li data-page-node-id="BxICJN2ATcufhfOCAVinnm"><a data-target="settings-section-view" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="RgtZllMCYuUpUXF6PsqqTH">视图与任务显示</a></li>
+                                <li data-page-node-id="Me46wV8B6cik0IMpZGAN6M"><a data-target="settings-section-sidebar-items" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="yDhvmcrzJJGh85XHs9tBI2">侧边栏</a></li>
+                                <li data-page-node-id="effectsNavItem"><a data-target="settings-section-effects" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="effectsNavLink">动效与彩蛋</a></li>
                             </ul>
                         </div>
                         <div data-page-node-id="PH7A36NQQwnDykxtlYysIH">
-                            <div class="text-xs font-semibold text-theme-muted uppercase tracking-wide mb-2 px-2" data-page-node-id="ZZPYerV2kckT8KjlpZwxWW">任务习惯</div>
+                            <div class="text-xs font-semibold text-theme-muted uppercase tracking-wide mb-2 px-2" data-page-node-id="ZZPYerV2kckT8KjlpZwxWW">任务与效率</div>
                             <ul class="space-y-1" data-page-node-id="8ZMfNq8I0s9DHquUlPKSZj">
                                 <li data-page-node-id="GXnYQTEAjQlX9akGc3m1gn"><a data-target="settings-section-defaults" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="p5svBuZHjiHuI2lMWNfRto">新建任务默认值</a></li>
-                                <li data-page-node-id="Me46wV8B6cik0IMpZGAN6M"><a data-target="settings-section-sidebar-items" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="yDhvmcrzJJGh85XHs9tBI2">侧边栏配置</a></li>
                                 <li data-page-node-id="H14aOZGbDt0PYc4kBB5PHa"><a data-target="settings-section-command" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="j1sdrn7sRnl2Ep1eABaStw">命令面板</a></li>
-                                <li data-page-node-id="tplNavItem"><a data-target="settings-section-templates" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="tplNavLink">任务模板</a></li>
-                                <li data-page-node-id="peopleNavItem"><a data-target="settings-section-people" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="peopleNavLink">联系人</a></li>
                                 <li data-page-node-id="eb3LLPVMneX6cCbfrKnW2Y"><a data-target="settings-section-shortcuts" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="dNoAthxEmJR6k1Ed8H2rFj">快捷键</a></li>
+                                <li data-page-node-id="tplNavItem"><a data-target="settings-section-templates" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="tplNavLink">任务模版与联系人</a></li>
                             </ul>
                         </div>
                         <div data-page-node-id="wEGoBiwDxdnMMGCNscmdhs">
-                            <div class="text-xs font-semibold text-theme-muted uppercase tracking-wide mb-2 px-2" data-page-node-id="1sLAobheZY4LLLqul17M9K">番茄专注</div>
+                            <div class="text-xs font-semibold text-theme-muted uppercase tracking-wide mb-2 px-2" data-page-node-id="1sLAobheZY4LLLqul17M9K">专注与提醒</div>
                             <ul class="space-y-1" data-page-node-id="C5VEnOntiXuIS0MNfcHCcM">
-                                <li data-page-node-id="jP74UTqHEtHlxkqxJgHYcL"><a data-target="settings-section-pomodoro" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="PQD0YBma6jvVJFrSnQx2Nd">番茄计时设置</a></li>
-                            </ul>
-                        </div>
-                        <div data-page-node-id="HoW6jT1evgWxwcqDjxGZAC">
-                            <div class="text-xs font-semibold text-theme-muted uppercase tracking-wide mb-2 px-2" data-page-node-id="pxS6knuWvCu2QDkLL9zr9h">通知与日历</div>
-                            <ul class="space-y-1" data-page-node-id="cuzz28pxQIx0j4MjGMTXyv">
-                                <li data-page-node-id="TsTItTlE6vpYBDJRJnnAxr"><a data-target="settings-section-notification" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="dnyLpVf3caVg4zbwAGXbfD">通知设置</a></li>
+                                <li data-page-node-id="jP74UTqHEtHlxkqxJgHYcL"><a data-target="settings-section-pomodoro" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="PQD0YBma6jvVJFrSnQx2Nd">番茄专注</a></li>
+                                <li data-page-node-id="TsTItTlE6vpYBDJRJnnAxr"><a data-target="settings-section-notification" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="dnyLpVf3caVg4zbwAGXbfD">通知</a></li>
                                 <li data-page-node-id="NbHhRohf8DZvw5wokKQKJ2"><a data-target="settings-section-holiday" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="mgu70SuqoessXSdRk6ZC4u">节假日与调休</a></li>
                             </ul>
                         </div>
                         <div data-page-node-id="jg8MQj5BBQd3WYVJ0Cx7KH">
                             <div class="text-xs font-semibold text-theme-muted uppercase tracking-wide mb-2 px-2" data-page-node-id="BRCD6UjUveKzmMQGmmulU2">数据与系统</div>
                             <ul class="space-y-1" data-page-node-id="TCzfWvmLwF5X2Ho7ODHoxd">
-                                <li data-page-node-id="dLly5BWj1EULH2ArmASv9I"><a data-target="settings-section-sync" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="BCmvJaRvqIOYAouwGE2Rll">数据同步</a></li>
+                                <li data-page-node-id="dLly5BWj1EULH2ArmASv9I"><a data-target="settings-section-sync" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="BCmvJaRvqIOYAouwGE2Rll">同步</a></li>
                                 <li data-page-node-id="ZQu2tr75LoxHxoFeK7XMOc"><a data-target="settings-section-network" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="ISFU8pifJrXxYnNGiUCFFc">网络配置</a></li>
                                 <li data-page-node-id="TqatHKf2UasQRbI9ivIGyR"><a data-target="settings-section-data" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="mlRw0N33aOSrD1dKCEK7ZC">数据管理</a></li>
                                 <li data-page-node-id="aboutNavOff"><a data-target="settings-section-about" class="settings-nav-item block px-3 py-1.5 rounded-lg text-sm text-theme-secondary hover:bg-theme-tertiary transition cursor-pointer" data-page-node-id="aboutNavLinkOff">关于</a></li>
@@ -6513,6 +6657,26 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                 </div>
                             </div>
 
+                            <div data-page-node-id="D8ChS5LldAsKsmWW3TyymZ">
+                                <label class="block text-sm font-medium text-theme-primary mb-2" data-page-node-id="mtFlHGM42Hp1WCulkMUyOq">字体</label>
+                                <div class="flex gap-2 items-start" data-page-node-id="DMNoKqzOJhAtf3EjTi8uOh">
+                                    <div class="flex-1 relative" id="font-combobox-wrapper" data-page-node-id="quft05syCMDMuPExuZ8a5y">
+                                        <input type="text" id="settings-font-family-input" placeholder="点击选择或输入字体名" autocomplete="off" class="w-full px-3 py-2 border-2 border-theme rounded-lg bg-theme-tertiary text-theme-primary focus:outline-none focus:border-accent" data-page-node-id="ahz6xrnKt0Go6NPGBkYJVU">
+                                        <button type="button" id="font-combobox-toggle" onclick="toggleFontDropdown(event)" class="absolute right-2 top-1/2 -translate-y-1/2 text-theme-muted hover:text-theme-primary px-1 py-0.5" title="展开字体列表" data-page-node-id="EfCMptEl2Bqursks61SZfJ">
+                                            <i class="fas fa-chevron-down text-xs" data-page-node-id="4rWpxQhQgdqF39bSjHM8Nw"></i>
+                                        </button>
+                                        <div id="font-dropdown-list" class="hidden absolute left-0 right-0 mt-1 max-h-64 overflow-y-auto border border-theme rounded-lg bg-theme-secondary shadow-lg z-50" data-page-node-id="Tyhye9WJlDQVyRP9491abb"></div>
+                                    </div>
+                                    <label for="font-file-upload" class="flex items-center justify-center w-8 h-8 self-center flex-shrink-0 text-theme-muted hover:text-theme-primary transition cursor-pointer" title="上传 TTF 字体文件" data-page-node-id="8Av2EHO85hCTu2YM5QoI18">
+                                        <i class="fas fa-upload text-sm" data-page-node-id="BhOSzeMnpQos8adDhTQw5B"></i>
+                                    </label>
+                                    <input type="file" id="font-file-upload" accept=".ttf,.otf,.woff,.woff2" class="hidden" onchange="handleFontFileUpload(event)" data-page-node-id="iAysfe717SGM2bcMsVBhC8">
+                                    <button type="button" id="font-clear-btn" onclick="clearUploadedFont()" class="hidden flex items-center justify-center w-8 h-8 self-center flex-shrink-0 text-theme-muted hover:text-theme-primary transition cursor-pointer" title="清除已上传字体" data-page-node-id="HeasI9KVOju11JZMFJI1po">
+                                        <i class="fas fa-times text-sm" data-page-node-id="BsXvWIw7X3SEwZlIE3fnxF"></i>
+                                    </button>
+                                </div>
+                            </div>
+
                             <div data-page-node-id="8NC6GKVUzZpa2ZGGsB25cE">
                                 <label class="block text-sm font-medium text-theme-primary mb-2" data-page-node-id="Au15yNPMJtDgqILJAguXtU">背景图片</label>
                                 <div class="flex gap-2 mb-3">
@@ -6529,8 +6693,8 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                             <i class="fas fa-upload mr-2" data-page-node-id="KFoUHnaavJ8bsgcnJqrqWv"></i>选择图片
                                         </label>
                                         <input type="file" id="bg-image-upload" accept="image/*" class="hidden" onchange="handleBgImageUpload(event)" data-page-node-id="UpPpDH3yJwk1FweVZTcmpO">
-                                        <button onclick="clearBgImage()" id="bg-image-delete-btn" class="px-4 py-2 border border-theme rounded-lg bg-theme-tertiary text-theme-secondary hover:bg-red-50 hover:text-red-500 transition" title="删除背景图片" data-page-node-id="nK7deYqDHXbrKxYU1ExYFd">
-                                            <i class="fas fa-trash" data-page-node-id="laUabJuGfMsYk6hCfOFFf4"></i>
+                                        <button onclick="clearBgImage()" id="bg-image-delete-btn" class="flex items-center justify-center w-8 h-8 self-center flex-shrink-0 text-theme-muted hover:text-red-500 transition" title="删除背景图片" data-page-node-id="nK7deYqDHXbrKxYU1ExYFd">
+                                            <i class="fas fa-trash text-sm" data-page-node-id="laUabJuGfMsYk6hCfOFFf4"></i>
                                         </button>
                                     </div>
                                     <div id="bg-image-preview" class="mt-3 hidden" data-page-node-id="8KhRc3nt2F2Cjgj46AWkxn">
@@ -6543,8 +6707,8 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                             <i class="fas fa-folder-open mr-2"></i>选择目录
                                         </button>
                                         <input type="text" id="bg-carousel-directory-input" placeholder="输入图片目录路径" onchange="applyBgCarouselDirectory(this.value)" class="flex-1 min-w-0 px-3 py-2 text-sm border border-theme rounded-lg bg-theme-tertiary text-theme-primary">
-                                        <button onclick="clearBgCarousel()" id="bg-carousel-delete-btn" class="px-4 py-2 border border-theme rounded-lg bg-theme-tertiary text-theme-secondary hover:bg-red-50 hover:text-red-500 transition" title="删除背景图片">
-                                            <i class="fas fa-trash"></i>
+                                        <button onclick="clearBgCarousel()" id="bg-carousel-delete-btn" class="flex items-center justify-center w-8 h-8 self-center flex-shrink-0 text-theme-muted hover:text-red-500 transition" title="删除背景图片">
+                                            <i class="fas fa-trash text-sm"></i>
                                         </button>
                                     </div>
                                     <div class="grid grid-cols-2 gap-2">
@@ -6669,30 +6833,11 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                 <p class="text-xs text-theme-muted mt-2 hidden" id="palette-hint-text" data-page-node-id="DtQsaGlMcPi1UvKpZpRakB">短按应用，长按预览（松开恢复）</p>
                             </div>
 
-                            <div data-page-node-id="D8ChS5LldAsKsmWW3TyymZ">
-                                <label class="block text-sm font-medium text-theme-primary mb-2" data-page-node-id="mtFlHGM42Hp1WCulkMUyOq">字体</label>
-                                <div class="flex gap-2 items-start" data-page-node-id="DMNoKqzOJhAtf3EjTi8uOh">
-                                    <div class="flex-1 relative" id="font-combobox-wrapper" data-page-node-id="quft05syCMDMuPExuZ8a5y">
-                                        <input type="text" id="settings-font-family-input" placeholder="点击选择或输入字体名" autocomplete="off" class="w-full px-3 py-2 border-2 border-theme rounded-lg bg-theme-tertiary text-theme-primary focus:outline-none focus:border-accent" data-page-node-id="ahz6xrnKt0Go6NPGBkYJVU">
-                                        <button type="button" id="font-combobox-toggle" onclick="toggleFontDropdown(event)" class="absolute right-2 top-1/2 -translate-y-1/2 text-theme-muted hover:text-theme-primary px-1 py-0.5" title="展开字体列表" data-page-node-id="EfCMptEl2Bqursks61SZfJ">
-                                            <i class="fas fa-chevron-down text-xs" data-page-node-id="4rWpxQhQgdqF39bSjHM8Nw"></i>
-                                        </button>
-                                        <div id="font-dropdown-list" class="hidden absolute left-0 right-0 mt-1 max-h-64 overflow-y-auto border border-theme rounded-lg bg-theme-secondary shadow-lg z-50" data-page-node-id="Tyhye9WJlDQVyRP9491abb"></div>
-                                    </div>
-                                    <label for="font-file-upload" class="px-3 py-2 border border-theme rounded-lg bg-theme-tertiary text-theme-secondary hover:bg-theme-secondary transition cursor-pointer whitespace-nowrap" title="上传 TTF 字体文件" data-page-node-id="8Av2EHO85hCTu2YM5QoI18">
-                                        <i class="fas fa-upload" data-page-node-id="BhOSzeMnpQos8adDhTQw5B"></i>
-                                    </label>
-                                    <input type="file" id="font-file-upload" accept=".ttf,.otf,.woff,.woff2" class="hidden" onchange="handleFontFileUpload(event)" data-page-node-id="iAysfe717SGM2bcMsVBhC8">
-                                    <button type="button" id="font-clear-btn" onclick="clearUploadedFont()" class="hidden px-3 py-2 border border-theme rounded-lg bg-theme-tertiary text-theme-secondary hover:bg-theme-secondary transition cursor-pointer whitespace-nowrap" title="清除已上传字体" data-page-node-id="HeasI9KVOju11JZMFJI1po">
-                                        <i class="fas fa-times" data-page-node-id="BsXvWIw7X3SEwZlIE3fnxF"></i>
-                                    </button>
-                                </div>
-                            </div>
                         </div>
                     </div>
 
                     <div id="settings-section-view" data-page-node-id="T0Z3Gyf7zks4FDZFTKgvhl">
-                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="ohBw6NwBiHnvK1bvDD3Vsj">视图与外观</h3>
+                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="ohBw6NwBiHnvK1bvDD3Vsj">视图与任务显示</h3>
                         <div class="space-y-4" data-page-node-id="eaDLgbEfSxuqQvEzEM0i4W">
                             <div data-page-node-id="9KxjIDYYFSAeTx7K90PQKH">
                                 <label class="block text-sm font-medium text-theme-primary mb-2" data-page-node-id="Nu8a4QIo2krVGIB5qgstfp">视图自定义</label>
@@ -6728,12 +6873,11 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                 <label class="text-sm font-medium text-theme-primary" data-page-node-id="byAlEjTWHmxVQTlUtFjuHd">周开始于</label>
                                 <input type="hidden" id="settings-week-start" value="monday" data-page-node-id="4mhOxGXssCKhVN0NERKjGE"><div class="seg" data-seg-for="settings-week-start"><button type="button" data-value="monday">周一</button><button type="button" data-value="sunday">周日</button></div>
                             </div>
-                            <div class="flex items-center justify-between">
-                                <div>
-                                    <label class="text-sm font-medium text-theme-primary">书写态正文宽度</label>
-                                    <p class="text-xs text-theme-muted">沉浸书写态下正文的可读宽度，顶栏图标可随时循环切换</p>
+                            <div class="flex items-center justify-between" data-page-node-id="fdydBwjHxzuYGGjNKSHVtB">
+                                <div class="min-w-0 pr-3" data-page-node-id="PdsXg1GJuQnV08LhTYy251">
+                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="PTgBHJFhg9WlowMe5NJbQL">优先级显示方式</label>
                                 </div>
-                                <input type="hidden" id="settings-write-mode-width" value="standard"><div class="seg" data-seg-for="settings-write-mode-width"><button type="button" data-value="standard">标准</button><button type="button" data-value="wide">宽</button><button type="button" data-value="full">全屏</button></div>
+                                <input type="hidden" id="settings-priority-display-mode" value="checkbox" data-page-node-id="gIuJuW0MobsurVycGupyCD"><div class="seg" data-seg-for="settings-priority-display-mode"><button type="button" data-value="checkbox">勾选框</button><button type="button" data-value="bg">底色</button><button type="button" data-value="bar">色条</button><button type="button" data-value="none">不显示</button></div>
                             </div>
                             <div class="flex items-center justify-between gap-3" id="settings-notes-markdown-row">
                                 <div class="flex items-center gap-2 min-w-0 flex-wrap">
@@ -6766,97 +6910,19 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                     <button type="button" data-value="3m">3 个月</button>
                                 </div>
                             </div>
-                            <div class="flex items-center justify-between" data-page-node-id="SmdbUtszLMaEVzWyNjq8pH">
-                                <div data-page-node-id="rA2oEmmir1dxgAETj2iwnv">
-                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="OmBJdcFtkPPIFNiKWvUPsC">侧边栏节假日倒计时</label>
+                            <div class="flex items-center justify-between">
+                                <div>
+                                    <label class="text-sm font-medium text-theme-primary">书写态正文宽度</label>
+                                    <p class="text-xs text-theme-muted">沉浸书写态下正文的可读宽度，顶栏图标可随时循环切换</p>
                                 </div>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="V0zQGhpDLLzLk8jcp6r52b">
-                                    <input type="checkbox" id="settings-show-holiday-countdown" class="sr-only peer" checked data-page-node-id="JpjnDEEgw8IMygeOEfRRxQ">
-                                    <div class="ui-switch" data-page-node-id="UUjU5T51Kw493fDUxIDbHj"></div>
-                                </label>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="GZnAiNes9NG1qlJJNuP56d">
-                                <div data-page-node-id="TI3IHvFXdaR5uiu9cKhlDE">
-                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="RbYLSgiZZ4SCID4sFEq4tz">侧边栏功能按钮</label>
-                                    <p class="text-xs text-theme-muted" data-page-node-id="oqs2nENfFGEn6cZrf4mUoF">显示「正念小事」和「答案之书」按钮</p>
-                                </div>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="FxtRk0YolvNkwXxQnizTEp">
-                                    <input type="checkbox" id="settings-show-sidebar-extras" class="sr-only peer" checked data-page-node-id="g5TETpgFY9s43mAdWBAYNt">
-                                    <div class="ui-switch" data-page-node-id="Klbi8M6kpiqVh2o9sMj8Xn"></div>
-                                </label>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="mvPeDSQc43M87lf7HArv6z">
-                                <div data-page-node-id="xsgWiipbViICrejIiU2opc">
-                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="cht81z6vXgcG7Q68yIONUE">彩蛋效果</label>
-                                </div>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="2pYvnfFHYFfIujolg6ops8">
-                                    <input type="checkbox" id="settings-easter-egg" class="sr-only peer" checked data-page-node-id="TccdemW3wJE7tswLZ5u5NA">
-                                    <div class="ui-switch" data-page-node-id="uXdBScJwpmt9CVZyZtXtmF"></div>
-                                </label>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="8GjjxIXG7yZkBXF6PlCiwS">
-                                <div data-page-node-id="tyE5IHlRZ4GGsf4KNPqgXX">
-                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="Sd6a43jEsz5BGHKQhauyOs">界面交互动效</label>
-                                    <p class="text-xs text-theme-muted" data-page-node-id="TJoAqq6sdyDsMWe4hAXKD7">任务加载、详情展开、视图切换时提供交互动效。</p>
-                                </div>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="LnX7ZXh3y9RmCjgkCi9QiV">
-                                    <input type="checkbox" id="settings-smooth-animations" class="sr-only peer" data-page-node-id="wYVEH8CnpFImSgMeSogDQh">
-                                    <div class="ui-switch" data-page-node-id="5XFW2ly2AQxQcRgPMFj1Ep"></div>
-                                </label>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="yd4gJdc0wACxyWJF5yUaSB">
-                                <div data-page-node-id="CB6oUrQu2MI19y5LkzFQie">
-                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="R28vKghrWcoiA9AbwWilJP">场景过渡动效</label>
-                                    <p class="text-xs text-theme-muted" data-page-node-id="B2WK86GplgQhy7YlWS1dTT">番茄专注、答案之书等场景过渡、四象限展开/收起过渡。（性能消耗较高）</p>
-                                </div>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="iX76YrcpxTCthQL2OHpDUL">
-                                    <input type="checkbox" id="settings-feature-animations" class="sr-only peer" data-page-node-id="rA1NNBnDLCDYHKm0jEkNF5">
-                                    <div class="ui-switch" data-page-node-id="L1DRllLkU3wJGLIuAhGJJt"></div>
-                                </label>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="fdydBwjHxzuYGGjNKSHVtB">
-                                <div class="min-w-0 pr-3" data-page-node-id="PdsXg1GJuQnV08LhTYy251">
-                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="PTgBHJFhg9WlowMe5NJbQL">优先级显示方式</label>
-                                </div>
-                                <input type="hidden" id="settings-priority-display-mode" value="checkbox" data-page-node-id="gIuJuW0MobsurVycGupyCD"><div class="seg" data-seg-for="settings-priority-display-mode"><button type="button" data-value="checkbox">勾选框</button><button type="button" data-value="bg">底色</button><button type="button" data-value="bar">色条</button><button type="button" data-value="none">不显示</button></div>
+                                <input type="hidden" id="settings-write-mode-width" value="standard"><div class="seg" data-seg-for="settings-write-mode-width"><button type="button" data-value="standard">标准</button><button type="button" data-value="wide">宽</button><button type="button" data-value="full">全屏</button></div>
                             </div>
                         </div>
                     </div>
 
-                    <div id="settings-section-defaults" class="settings-group-start" data-page-node-id="xF1fXRyLum4bQBW7ism0wi">
-                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="PsJYe1y2wVIWnfIMmw3lF9">新建任务默认值</h3>
-                        <div class="space-y-4" data-page-node-id="OmiE4PVA3azfb4qoqBDPUe">
-                            <div class="flex items-center justify-between" data-page-node-id="2mckd8MLQUT8ElcPXxhujk">
-                                <label class="text-sm font-medium text-theme-primary" data-page-node-id="z08zZEpDlEPtNj1Uc8JN2Y">默认清单分组</label>
-                                <select id="settings-default-list" class="w-1/4 px-3 py-2 border border-theme rounded-lg bg-theme-tertiary text-theme-primary" data-page-node-id="xzJ7AUZv02J1rHFl71RSJh">
-                                </select>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="QB8l2gKattdmGtFXsBrArF">
-                                <label class="text-sm font-medium text-theme-primary" data-page-node-id="HjrCKfR0l8CTeG7Id4WIIZ">默认重要</label>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="KIkNnDp6xnBXfoBfhJrVyn">
-                                    <input type="checkbox" id="settings-default-important" class="sr-only peer" data-page-node-id="usEMvBq3eBHIqIjqpwdiNf">
-                                    <div class="ui-switch switch-on-yellow" data-page-node-id="6H15wdICNgNXq3ElEEO6Me"></div>
-                                </label>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="CzzvOUDbQxgMqdfop1nFF4">
-                                <label class="text-sm font-medium text-theme-primary" data-page-node-id="fnzLjy6OyeTdeX4S0HQHVP">默认紧急</label>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="lZkGnPbfHRjt8nPUOxNdao">
-                                    <input type="checkbox" id="settings-default-urgent" class="sr-only peer" data-page-node-id="hyxBN5NHAJYTHNYaHQJp8R">
-                                    <div class="ui-switch switch-on-red" data-page-node-id="APlBQjriTpN002ELSb4BIH"></div>
-                                </label>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="6IPkQiCiMzWcp6nd06JlZB">
-                                <div class="min-w-0 pr-3" data-page-node-id="8ZyyIvbNdSQzbdC89pMWPA">
-                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="rSPbOCHxeXP3cIlZRgHksr">默认任务日期</label>
-                                </div>
-                                <input type="hidden" id="settings-default-task-date" value="none" data-page-node-id="I5EpPpIPtRukp3fil1QpEV"><div class="seg" data-seg-for="settings-default-task-date"><button type="button" data-value="none">无日期</button><button type="button" data-value="today">今天</button></div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 侧边栏配置 -->
+                    <!-- 侧边栏 -->
                     <div id="settings-section-sidebar-items" data-page-node-id="shHa0cVrOEMMLZ1KB6QjWL">
-                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="PVufg8h064wpjYldh7v8VM">侧边栏配置</h3>
+                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="PVufg8h064wpjYldh7v8VM">侧边栏</h3>
                         <div class="space-y-4" data-page-node-id="FqwlyIK3YJK7ecKxjqj9o8">
                             <div class="space-y-3" data-page-node-id="fv0c0uwSrQXs5ATj8rGZ29">
                                 <div class="flex items-center justify-between" data-page-node-id="YWWlgYdfvfLDXIapjGseAn">
@@ -6901,6 +6967,114 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                     <label class="text-sm font-medium text-theme-primary" data-page-node-id="Xx8lxiujfCxzUv4uJTUmDR">过滤器</label>
                                     <input type="hidden" id="settings-sidebar-filters" value="show" data-page-node-id="eZjp1NnTMosmcL5DLhl3xc"><div class="seg" data-seg-for="settings-sidebar-filters"><button type="button" data-value="show">显示</button><button type="button" data-value="hide">隐藏</button></div>
                                 </div>
+                            </div>
+                            <div class="pt-3 space-y-3 border-t border-theme">
+                                <div class="text-xs font-semibold text-theme-secondary">附加显示</div>
+                                <div class="flex items-center justify-between" data-page-node-id="SmdbUtszLMaEVzWyNjq8pH">
+                                    <div data-page-node-id="rA2oEmmir1dxgAETj2iwnv">
+                                        <label class="text-sm font-medium text-theme-primary" data-page-node-id="OmBJdcFtkPPIFNiKWvUPsC">侧边栏节假日倒计时</label>
+                                    </div>
+                                    <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="V0zQGhpDLLzLk8jcp6r52b">
+                                        <input type="checkbox" id="settings-show-holiday-countdown" class="sr-only peer" checked data-page-node-id="JpjnDEEgw8IMygeOEfRRxQ">
+                                        <div class="ui-switch" data-page-node-id="UUjU5T51Kw493fDUxIDbHj"></div>
+                                    </label>
+                                </div>
+                                <div class="flex items-center justify-between" data-page-node-id="GZnAiNes9NG1qlJJNuP56d">
+                                    <div data-page-node-id="TI3IHvFXdaR5uiu9cKhlDE">
+                                        <label class="text-sm font-medium text-theme-primary" data-page-node-id="RbYLSgiZZ4SCID4sFEq4tz">侧边栏功能按钮</label>
+                                        <p class="text-xs text-theme-muted" data-page-node-id="oqs2nENfFGEn6cZrf4mUoF">显示「正念小事」和「答案之书」按钮</p>
+                                    </div>
+                                    <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="FxtRk0YolvNkwXxQnizTEp">
+                                        <input type="checkbox" id="settings-show-sidebar-extras" class="sr-only peer" checked data-page-node-id="g5TETpgFY9s43mAdWBAYNt">
+                                        <div class="ui-switch" data-page-node-id="Klbi8M6kpiqVh2o9sMj8Xn"></div>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 动效与彩蛋 -->
+                    <div id="settings-section-effects" data-page-node-id="effectsSection">
+                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="effectsSectionTitle">动效与彩蛋</h3>
+                        <div class="space-y-4" data-page-node-id="effectsSectionBody">
+                            <div class="flex items-center justify-between" data-page-node-id="mvPeDSQc43M87lf7HArv6z">
+                                <div data-page-node-id="xsgWiipbViICrejIiU2opc">
+                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="cht81z6vXgcG7Q68yIONUE">彩蛋效果</label>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="2pYvnfFHYFfIujolg6ops8">
+                                    <input type="checkbox" id="settings-easter-egg" class="sr-only peer" checked data-page-node-id="TccdemW3wJE7tswLZ5u5NA">
+                                    <div class="ui-switch" data-page-node-id="uXdBScJwpmt9CVZyZtXtmF"></div>
+                                </label>
+                            </div>
+                            <div class="flex items-center justify-between" data-page-node-id="8GjjxIXG7yZkBXF6PlCiwS">
+                                <div data-page-node-id="tyE5IHlRZ4GGsf4KNPqgXX">
+                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="Sd6a43jEsz5BGHKQhauyOs">界面交互动效</label>
+                                    <p class="text-xs text-theme-muted" data-page-node-id="TJoAqq6sdyDsMWe4hAXKD7">任务加载、详情展开、视图切换时提供交互动效。</p>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="LnX7ZXh3y9RmCjgkCi9QiV">
+                                    <input type="checkbox" id="settings-smooth-animations" class="sr-only peer" data-page-node-id="wYVEH8CnpFImSgMeSogDQh">
+                                    <div class="ui-switch" data-page-node-id="5XFW2ly2AQxQcRgPMFj1Ep"></div>
+                                </label>
+                            </div>
+                            <div class="flex items-center justify-between" data-page-node-id="yd4gJdc0wACxyWJF5yUaSB">
+                                <div data-page-node-id="CB6oUrQu2MI19y5LkzFQie">
+                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="R28vKghrWcoiA9AbwWilJP">场景过渡动效</label>
+                                    <p class="text-xs text-theme-muted" data-page-node-id="B2WK86GplgQhy7YlWS1dTT">番茄专注、答案之书等场景过渡、四象限展开/收起过渡。（性能消耗较高）</p>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="iX76YrcpxTCthQL2OHpDUL">
+                                    <input type="checkbox" id="settings-feature-animations" class="sr-only peer" data-page-node-id="rA1NNBnDLCDYHKm0jEkNF5">
+                                    <div class="ui-switch" data-page-node-id="L1DRllLkU3wJGLIuAhGJJt"></div>
+                                </label>
+                            </div>
+                            <div class="flex items-center justify-between" data-page-node-id="Vr4Kjs1RzIoflZ2xow0qU6">
+                                <div data-page-node-id="NUJqhgVxGEhNRKiABT2A4i">
+                                    <label class="block text-sm font-medium text-theme-primary" data-page-node-id="XIT2UzohqIFfb2ORPBhkwA">背景流动效果</label>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="AQO55PiSBwuMTiFgPIg7vN">
+                                    <input type="checkbox" id="settings-bg-flow-effect" class="sr-only peer" data-page-node-id="4MEJ0rbeTuaeFfmX8GbFsh">
+                                    <div class="ui-switch" data-page-node-id="sPkbJNQR1368w5tzXqtXPF"></div>
+                                </label>
+                            </div>
+                            <div class="flex items-center justify-between" data-page-node-id="naxT5s1EpNU9loV3tmCLUq">
+                                <div data-page-node-id="vaG65eLavkC8HqgcNAz02h">
+                                    <label class="block text-sm font-medium text-theme-primary" data-page-node-id="IsHpT3DgKwlOWbwWn5OXg6">高级粒子动画</label>
+                                    <p class="text-xs text-theme-muted" data-page-node-id="6njAlFhaOwqpVXllcqHkxt">显示粒子、星云、光束、气泡、萤火虫等附加动画效果</p>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="KIc7QosaMc5JNHxyGrhFqU">
+                                    <input type="checkbox" id="settings-advanced-particle" class="sr-only peer" data-page-node-id="O4dXYcX6wxETTvvIGQemwQ">
+                                    <div class="ui-switch" data-page-node-id="uT2uJRlafcuCHoVX2aUnS8"></div>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="settings-section-defaults" class="settings-group-start" data-page-node-id="xF1fXRyLum4bQBW7ism0wi">
+                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="PsJYe1y2wVIWnfIMmw3lF9">新建任务默认值</h3>
+                        <div class="space-y-4" data-page-node-id="OmiE4PVA3azfb4qoqBDPUe">
+                            <div class="flex items-center justify-between" data-page-node-id="2mckd8MLQUT8ElcPXxhujk">
+                                <label class="text-sm font-medium text-theme-primary" data-page-node-id="z08zZEpDlEPtNj1Uc8JN2Y">默认清单分组</label>
+                                <select id="settings-default-list" class="w-1/4 px-3 py-2 border border-theme rounded-lg bg-theme-tertiary text-theme-primary" data-page-node-id="xzJ7AUZv02J1rHFl71RSJh">
+                                </select>
+                            </div>
+                            <div class="flex items-center justify-between" data-page-node-id="QB8l2gKattdmGtFXsBrArF">
+                                <label class="text-sm font-medium text-theme-primary" data-page-node-id="HjrCKfR0l8CTeG7Id4WIIZ">默认重要</label>
+                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="KIkNnDp6xnBXfoBfhJrVyn">
+                                    <input type="checkbox" id="settings-default-important" class="sr-only peer" data-page-node-id="usEMvBq3eBHIqIjqpwdiNf">
+                                    <div class="ui-switch switch-on-yellow" data-page-node-id="6H15wdICNgNXq3ElEEO6Me"></div>
+                                </label>
+                            </div>
+                            <div class="flex items-center justify-between" data-page-node-id="CzzvOUDbQxgMqdfop1nFF4">
+                                <label class="text-sm font-medium text-theme-primary" data-page-node-id="fnzLjy6OyeTdeX4S0HQHVP">默认紧急</label>
+                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="lZkGnPbfHRjt8nPUOxNdao">
+                                    <input type="checkbox" id="settings-default-urgent" class="sr-only peer" data-page-node-id="hyxBN5NHAJYTHNYaHQJp8R">
+                                    <div class="ui-switch switch-on-red" data-page-node-id="APlBQjriTpN002ELSb4BIH"></div>
+                                </label>
+                            </div>
+                            <div class="flex items-center justify-between" data-page-node-id="6IPkQiCiMzWcp6nd06JlZB">
+                                <div class="min-w-0 pr-3" data-page-node-id="8ZyyIvbNdSQzbdC89pMWPA">
+                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="rSPbOCHxeXP3cIlZRgHksr">默认任务日期</label>
+                                </div>
+                                <input type="hidden" id="settings-default-task-date" value="none" data-page-node-id="I5EpPpIPtRukp3fil1QpEV"><div class="seg" data-seg-for="settings-default-task-date"><button type="button" data-value="none">无日期</button><button type="button" data-value="today">今天</button></div>
                             </div>
                         </div>
                     </div>
@@ -6988,26 +7162,6 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                         </div>
                     </div>
 
-                    <!-- 任务模板（FR-09） -->
-                    <div id="settings-section-templates" data-page-node-id="tplSection">
-                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="tplSectionTitle">任务模板</h3>
-                        <div class="space-y-3" data-page-node-id="tplSectionBody">
-                            <button type="button" onclick="switchToTaskTemplatesPage('settings')" class="px-4 py-2.5 border-2 border-theme rounded-lg hover:bg-theme-tertiary transition text-theme-primary flex items-center gap-2 text-sm">
-                                <i class="fas fa-layer-group"></i>设置任务模板
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- 联系人（一期，原「人员」） -->
-                    <div id="settings-section-people" data-page-node-id="peopleSection">
-                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="peopleSectionTitle">联系人</h3>
-                        <div class="space-y-3" data-page-node-id="peopleSectionBody">
-                            <button type="button" onclick="switchToPeoplePage('settings')" class="px-4 py-2.5 border-2 border-theme rounded-lg hover:bg-theme-tertiary transition text-theme-primary flex items-center gap-2 text-sm">
-                                <i class="fas fa-user-group"></i>管理联系人
-                            </button>
-                        </div>
-                    </div>
-
                     <!-- 快捷键 -->
                     <div id="settings-section-shortcuts" data-page-node-id="pGI2X0xqXNXyy0RTXNn8F6">
                         <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="2NyVrtjFbi0hpUHTNkXBSA">快捷键</h3>
@@ -7016,9 +7170,21 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                         </div>
                     </div>
                     
-
+                    <!-- 任务模版与联系人 -->
+                    <div id="settings-section-templates" data-page-node-id="tplSection">
+                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="tplSectionTitle">任务模版与联系人</h3>
+                        <div class="grid grid-cols-2 gap-3" data-page-node-id="tplSectionBody">
+                            <button type="button" onclick="switchToTaskTemplatesPage('settings')" class="px-4 py-2.5 border-2 border-theme rounded-lg hover:bg-theme-tertiary transition text-theme-primary flex items-center justify-center gap-2 text-sm whitespace-nowrap">
+                                <i class="fas fa-layer-group"></i>设置任务模版
+                            </button>
+                            <button type="button" onclick="switchToPeoplePage('settings')" class="px-4 py-2.5 border-2 border-theme rounded-lg hover:bg-theme-tertiary transition text-theme-primary flex items-center justify-center gap-2 text-sm whitespace-nowrap">
+                                <i class="fas fa-user-group"></i>管理联系人
+                            </button>
+                        </div>
+                    </div>
+                    
                     <div id="settings-section-pomodoro" class="settings-group-start" data-page-node-id="M1XVphrppFDocDtBbYNd0a">
-                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="bigemVKk8lLG8cGnaEYyzz">番茄计时设置</h3>
+                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="bigemVKk8lLG8cGnaEYyzz">番茄专注</h3>
                         <div class="grid grid-cols-2 gap-4 mb-4" data-page-node-id="BGwkcZmHYaFEporFGICRKK">
                             <div data-page-node-id="WmpwkBNQmFowAP4Cbojgye">
                                 <label class="block text-sm font-medium text-theme-primary mb-2" data-page-node-id="J1U6l5wqlO0YXE57gPaGtY">专注时长</label>
@@ -7050,6 +7216,24 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                             </div>
                         </div>
                         <div class="space-y-3" data-page-node-id="Hras0ixZBIQzJmVpCMH2Tu">
+                            <div class="flex items-center justify-between" data-page-node-id="aPxAEKfUE9odbGFmCMxHbG">
+                                <div data-page-node-id="YZaiWmUsabh2MKwd8f3JJ8">
+                                    <label class="block text-sm font-medium text-theme-primary" data-page-node-id="oBqNHdYfooLdbDlg6Ufz2o">自动休息</label>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="QcQ6E1oTeXirWMVkUNmjvR">
+                                    <input type="checkbox" id="settings-auto-break" class="sr-only peer" data-page-node-id="fgZI4Pd8UTMU9Go4CNARwd">
+                                    <div class="ui-switch" data-page-node-id="5i5zt17nOQuv6scwEAURov"></div>
+                                </label>
+                            </div>
+                            <div class="flex items-center justify-between" data-page-node-id="3WjON1AasxbIAVqo9AWxN7">
+                                <div data-page-node-id="CsKlbCuF2Fl8Z6LqUgGBY6">
+                                    <label class="block text-sm font-medium text-theme-primary" data-page-node-id="Xi22v6gpQjkDMHKdowLE5r">自动专注</label>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="C0UlHLuStQwc9shkRtqnfs">
+                                    <input type="checkbox" id="settings-auto-focus" class="sr-only peer" data-page-node-id="oudHBvWd8KtRKjITKdjUYi">
+                                    <div class="ui-switch" data-page-node-id="UTV5PNFAMLz2uNjdgeixmS"></div>
+                                </label>
+                            </div>
                             <div class="flex items-center justify-between" data-page-node-id="WP9myBxD95NaAB380oVtNA">
                                 <div data-page-node-id="T0af0pQbpsPYLuANl0yQ2c">
                                     <label class="block text-sm font-medium text-theme-primary" data-page-node-id="mkOFjFO8PLy0F4CGCs94zW">状态背景色</label>
@@ -7069,49 +7253,21 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                     <div class="ui-switch" data-page-node-id="fqb5YMSMoQRxfoJDcEaoRf"></div>
                                 </label>
                             </div>
-                            <div class="flex items-center justify-between" data-page-node-id="aPxAEKfUE9odbGFmCMxHbG">
-                                <div data-page-node-id="YZaiWmUsabh2MKwd8f3JJ8">
-                                    <label class="block text-sm font-medium text-theme-primary" data-page-node-id="oBqNHdYfooLdbDlg6Ufz2o">自动休息</label>
-                                </div>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="QcQ6E1oTeXirWMVkUNmjvR">
-                                    <input type="checkbox" id="settings-auto-break" class="sr-only peer" data-page-node-id="fgZI4Pd8UTMU9Go4CNARwd">
-                                    <div class="ui-switch" data-page-node-id="5i5zt17nOQuv6scwEAURov"></div>
-                                </label>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="3WjON1AasxbIAVqo9AWxN7">
-                                <div data-page-node-id="CsKlbCuF2Fl8Z6LqUgGBY6">
-                                    <label class="block text-sm font-medium text-theme-primary" data-page-node-id="Xi22v6gpQjkDMHKdowLE5r">自动专注</label>
-                                </div>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="C0UlHLuStQwc9shkRtqnfs">
-                                    <input type="checkbox" id="settings-auto-focus" class="sr-only peer" data-page-node-id="oudHBvWd8KtRKjITKdjUYi">
-                                    <div class="ui-switch" data-page-node-id="UTV5PNFAMLz2uNjdgeixmS"></div>
-                                </label>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="Vr4Kjs1RzIoflZ2xow0qU6">
-                                <div data-page-node-id="NUJqhgVxGEhNRKiABT2A4i">
-                                    <label class="block text-sm font-medium text-theme-primary" data-page-node-id="XIT2UzohqIFfb2ORPBhkwA">背景流动效果</label>
-                                </div>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="AQO55PiSBwuMTiFgPIg7vN">
-                                    <input type="checkbox" id="settings-bg-flow-effect" class="sr-only peer" data-page-node-id="4MEJ0rbeTuaeFfmX8GbFsh">
-                                    <div class="ui-switch" data-page-node-id="sPkbJNQR1368w5tzXqtXPF"></div>
-                                </label>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="naxT5s1EpNU9loV3tmCLUq">
-                                <div data-page-node-id="vaG65eLavkC8HqgcNAz02h">
-                                    <label class="block text-sm font-medium text-theme-primary" data-page-node-id="IsHpT3DgKwlOWbwWn5OXg6">高级粒子动画</label>
-                                    <p class="text-xs text-theme-muted" data-page-node-id="6njAlFhaOwqpVXllcqHkxt">显示粒子、星云、光束、气泡、萤火虫等附加动画效果</p>
-                                </div>
-                                <label class="relative inline-flex items-center cursor-pointer" data-page-node-id="KIc7QosaMc5JNHxyGrhFqU">
-                                    <input type="checkbox" id="settings-advanced-particle" class="sr-only peer" data-page-node-id="O4dXYcX6wxETTvvIGQemwQ">
-                                    <div class="ui-switch" data-page-node-id="uT2uJRlafcuCHoVX2aUnS8"></div>
-                                </label>
-                            </div>
                         </div>
                     </div>
 
-                    <div id="settings-section-notification" class="settings-group-start" data-page-node-id="kb7SKOGdJMAuXB31mutDEh">
-                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="MbYrvHsmCOylqmxtg9C3Pb">通知设置</h3>
+                    <div id="settings-section-notification" data-page-node-id="kb7SKOGdJMAuXB31mutDEh">
+                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="MbYrvHsmCOylqmxtg9C3Pb">通知</h3>
                         <div class="space-y-4" data-page-node-id="afNFJF0HwLTN6oTU6xObpA">
+                            <div class="flex items-center justify-between" data-page-node-id="T2VNti1Tn2kN5gCuqwWt4z">
+                                <div data-page-node-id="X9aNHV6T6boGgENTOj2d4m">
+                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="LnLGWy2RrF9cElXNreaJpF">系统桌面通知</label>
+                                    <p class="text-xs text-theme-muted" data-page-node-id="7HaR32BkLVxIq2kcIe1pFJ">通过系统通知服务发送桌面提醒</p>
+                                </div>
+                                <button id="settings-notification-perm-btn" class="px-4 py-2 text-sm border border-theme rounded-lg text-theme-secondary hover:bg-accent-soft cursor-pointer" onclick="testNotification()" data-page-node-id="Oho6EuaXZbZsSdYgT6PeBg">
+                                    通知测试
+                                </button>
+                            </div>
                             <div class="flex items-center justify-between" data-page-node-id="vfAI5ONiBfKTHhgUAea9oK">
                                 <label class="text-sm font-medium text-theme-primary" data-page-node-id="cVCBHs4fq652kku4ncbkRo">消息显示时长</label>
                                 <input type="hidden" id="settings-toast-pace" value="normal"><div class="seg" data-seg-for="settings-toast-pace"><button type="button" data-value="fast">快</button><button type="button" data-value="normal">标准</button><button type="button" data-value="slow">慢</button></div>
@@ -7125,15 +7281,6 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                     <input type="number" id="settings-snooze-delay" min="1" max="120" value="15" class="w-20 px-3 py-2 border border-theme rounded-lg bg-theme-tertiary text-theme-primary text-center" data-page-node-id="kOITwSaBHB4kg0NjZRH8zX">
                                     <span class="text-sm text-theme-secondary inline-block w-12 text-left flex-shrink-0">分钟</span>
                                 </div>
-                            </div>
-                            <div class="flex items-center justify-between" data-page-node-id="T2VNti1Tn2kN5gCuqwWt4z">
-                                <div data-page-node-id="X9aNHV6T6boGgENTOj2d4m">
-                                    <label class="text-sm font-medium text-theme-primary" data-page-node-id="LnLGWy2RrF9cElXNreaJpF">系统桌面通知</label>
-                                    <p class="text-xs text-theme-muted" data-page-node-id="7HaR32BkLVxIq2kcIe1pFJ">通过系统通知服务发送桌面提醒</p>
-                                </div>
-                                <button id="settings-notification-perm-btn" class="px-4 py-2 text-sm border border-theme rounded-lg text-theme-secondary hover:bg-accent-soft cursor-pointer" onclick="testNotification()" data-page-node-id="Oho6EuaXZbZsSdYgT6PeBg">
-                                    通知测试
-                                </button>
                             </div>
                         </div>
                     </div>
@@ -7149,7 +7296,7 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                     </div>
 
                     <div id="settings-section-sync" class="settings-group-start" data-page-node-id="pdFlB586uwXecoNZsa8YdS">
-                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="SLCadYQz2EV0aiMgzngOAz">数据同步</h3>
+                        <h3 class="text-lg font-semibold text-theme-primary mb-4" data-page-node-id="SLCadYQz2EV0aiMgzngOAz">同步</h3>
                         <div class="space-y-4" data-page-node-id="nkkrmGmyU3K2mRiYb4qrx2">
                             <div class="flex items-center justify-between" data-page-node-id="ACmt3903B11P96L3fh9YHf">
                                 <div class="min-w-0 pr-3" data-page-node-id="TTFYPITRqTdF6pEglYCFdR">
@@ -7273,8 +7420,6 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                 </div>
                             </div>
 
-                            <p class="text-xs text-theme-muted" data-page-node-id="BYyQgYthNwRuSl3du7n95M">数据将导出为 ZIP 压缩包（含任务附件）。导入时请选择此前导出的 ZIP 文件，也兼容旧版 JSON 备份。</p>
-                            
                             <div class="mt-4" data-page-node-id="OBXZpKQXNuF3zpxMOUHJSZ">
                                 <div class="flex items-center justify-between" data-page-node-id="LBYEqBhF5IR70wkX2mAMuF">
                                     <label class="flex items-center gap-2 text-sm font-medium text-theme-primary" data-page-node-id="YlXRrk9IitR9MktT2WLa7l">
@@ -7287,6 +7432,8 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                     </label>
                                 </div>
                             </div>
+
+                            <p class="text-xs text-theme-muted" data-page-node-id="BYyQgYthNwRuSl3du7n95M">数据将导出为 ZIP 压缩包（含任务附件）。导入时请选择此前导出的 ZIP 文件，也兼容旧版 JSON 备份。</p>
 
                             <div class="mt-4" data-page-node-id="HtO4iXSiG0oJbpPReaNVAe">
                                 <div class="flex gap-3" data-page-node-id="en80qtUHzxDJUCvN2ZqJJ1">
@@ -7308,12 +7455,15 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                     <div id="settings-section-about">
                         <h3 class="text-lg font-semibold text-theme-primary mb-4">关于</h3>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div class="flex items-center gap-3 p-4 border border-theme rounded-lg bg-theme-tertiary">
+                            <div id="about-version-card" class="flex items-center gap-3 p-4 border border-theme rounded-lg bg-theme-tertiary cursor-pointer hover:bg-theme-secondary transition" role="button" tabindex="0" title="单击导入更新包（zip / tar）">
                                 <i class="fas fa-calendar-check text-accent text-3xl"></i>
-                                <div>
-                                    <p class="text-base font-semibold text-theme-primary">TackList   v11.8.4</p>
+                                <div class="flex-1 min-w-0">
+                                    <p class="text-base font-semibold text-theme-primary">TackList <span id="app-version-text">v11.8.4</span></p>
                                     <p class="text-sm text-theme-secondary">日程管理</p>
+                                    <p id="update-status-text" class="hidden text-xs text-theme-muted mt-1"></p>
+                                    <input type="file" id="offline-update-input" class="hidden" accept=".zip,.tar,.tar.gz,.tgz">
                                 </div>
+                                <i class="fas fa-file-arrow-up text-theme-muted"></i>
                             </div>
                             <div>
                                 <p class="text-sm font-medium text-theme-primary mb-2">项目地址</p>
@@ -7500,6 +7650,8 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
         .people-picker-item:hover, .people-picker-item.people-picker-active { background: var(--accent-bg, rgba(59, 130, 246, .12)); }
         #person-card { position: fixed; z-index: 45; width: 300px; max-width: calc(100vw - 16px); max-height: 70vh; overflow-y: auto; }
         /* 人员管理页：与倒计时管理同款的虚线卡片网格（参照 .cd-grid / .holiday-countdown-box） */
+        /* 联系人滚动区：始终预留滚动条槽位，保证卡片与页底使用说明右缘对齐 */
+        #people-page-scroll { scrollbar-gutter: stable; }
         .people-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0.75rem; align-items: stretch; }
         .person-grid-span { grid-column: 1 / -1; }
         /* 编辑/新增表单卡「原地悬浮」：包裹层占据原卡片的网格单元（min-height 由 JS 按原卡高度
@@ -7545,14 +7697,14 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
         .person-card-item { position: relative; -webkit-touch-callout: none; border: 1.5px dashed var(--border-color); border-radius: 0.75rem; padding: 0.75rem; background: transparent; }
         /* 联系人卡片右上角悬浮编辑按钮（仿倒计时 .cd-icon-btn）：hover 卡片显现；触屏无 hover 时常显 */
         .person-card-edit-btn {
-            position: absolute; top: .4rem; right: .4rem; z-index: 2;
-            width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
-            border: 0; background: transparent; border-radius: 9999px;
-            color: var(--text-secondary); cursor: pointer; font-size: .85rem;
-            opacity: 0; transition: opacity .15s, background .15s;
+            position: absolute; top: .25rem; right: .25rem; z-index: 2;
+            width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;
+            border: 0; background: transparent;
+            color: var(--text-secondary); cursor: pointer; font-size: 14px;
+            opacity: 0; transition: opacity .15s, color .15s;
         }
         .person-card-view:hover .person-card-edit-btn { opacity: 1; }
-        .person-card-edit-btn:hover { background: var(--bg-tertiary); }
+        .person-card-edit-btn:hover { color: var(--text-primary); }
         @media (hover: none) { .person-card-view .person-card-edit-btn { opacity: 1; } }
         /* 联系人卡片信息区与底部操作行分隔：虚线 + 低对比主题色（辅助层级，比原实线 border-theme/40 更退后；color-mix 随深浅主题自适应） */
         .person-card-foot { border-top: 1px dashed color-mix(in srgb, var(--border-color) 25%, transparent); }
@@ -7630,6 +7782,78 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
         .people-cfg-section { background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 0.75rem; padding: 0.875rem; }
         .people-cfg-title { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; color: var(--text-primary); }
         .people-cfg-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; line-height: 1.4; }
+        /* 清单集范围栏（过滤器配置 / 摘要筛选共用）：纯文字页签 + 状态符号 + 当前组动作 */
+        .filter-list-tab {
+            box-sizing: border-box;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            flex-shrink: 0;
+            height: 32px;
+            padding: 0 2px;
+            border: 0;
+            border-bottom: 2px solid transparent;
+            margin-bottom: -1px;
+            background: transparent;
+            color: var(--text-primary);
+            font-family: inherit;
+            font-size: 12px;
+            line-height: 18px;
+            white-space: nowrap;
+            cursor: pointer;
+            transition: color .15s ease, border-color .15s ease;
+        }
+        .filter-list-tab:hover { color: var(--accent-text-dark); }
+        [data-theme="dark"] .filter-list-tab:hover { color: var(--accent-light); }
+        .filter-list-tab.is-active {
+            color: var(--accent-text-dark);
+            font-weight: 600;
+            border-bottom-color: var(--accent-color);
+        }
+        [data-theme="dark"] .filter-list-tab.is-active { color: var(--accent-light); }
+        .filter-list-tab-name {
+            max-width: 12rem;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .filter-list-tab-state {
+            flex-shrink: 0;
+            color: var(--accent-color);
+            font-size: 10px;
+            line-height: 1;
+        }
+        [data-theme="dark"] .filter-list-tab-state { color: var(--accent-light); }
+        .filter-list-tab-action {
+            box-sizing: border-box;
+            display: inline-flex;
+            align-items: center;
+            height: 32px;
+            margin-left: auto;
+            padding: 0 2px;
+            border: 0;
+            background: transparent;
+            color: var(--accent-text-dark);
+            font-family: inherit;
+            font-size: 12px;
+            line-height: 18px;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+        .filter-list-tab-action:hover { text-decoration: underline; }
+        [data-theme="dark"] .filter-list-tab-action { color: var(--accent-light); }
+        .filter-list-tab:focus-visible,
+        .filter-list-tab-action:focus-visible {
+            outline: 2px solid var(--accent-color);
+            outline-offset: 2px;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .filter-list-tab { transition: none; }
+        }
+        @media (max-width: 768px) {
+            .filter-list-tab,
+            .filter-list-tab-action { height: 36px; }
+        }
         /* 过滤器配置面板：选项区限高滚动，搜索框常驻只重写行区（中文输入法不丢焦点） */
         .filter-config-options { max-height: 132px; overflow-y: auto; padding-right: 2px; }
         .filter-config-options::-webkit-scrollbar { width: 5px; }
@@ -7731,14 +7955,13 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
         .person-related-label:hover { color: var(--accent-color); background: var(--bg-tertiary); }
         .person-related-empty, .person-related-empty:hover { color: var(--text-muted); background: transparent; cursor: default; }
         /* 字段配置面板行：与「列表分组」自定义分组行（group-cfg-row）完全对齐——
-           透明底 + 行 hover、py/px 8px、gap 8px；操作钮 w-8 h-8 rounded-lg + tone-outline-* 描边。
-           注意不可在此写 border:0 —— 会按源码顺序覆盖 tone-outline 的彩色描边 */
+           透明底 + 行 hover、py/px 8px、gap 8px；操作钮 w-8 h-8 纯图标，状态只用图标色（无描边/底色）。 */
         .people-field-row { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 8px; transition: background .15s; }
         .people-field-row:hover { background: var(--bg-tertiary); }
         .people-field-row-label { flex: 1; min-width: 0; padding: 2px 4px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-primary); font-size: 14px; outline: none; }
         .people-field-row-label:hover { border-color: var(--border-color); }
         .people-field-row-label:focus { border-color: var(--accent-color); }
-        .people-field-row-btn { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: transparent; cursor: pointer; flex-shrink: 0; transition: all .15s; }
+        .people-field-row-btn { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; background: transparent; cursor: pointer; flex-shrink: 0; transition: all .15s; }
         .people-field-row-btn:disabled { opacity: .3; pointer-events: none; }
         .people-field-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 9999px; border: 1.5px solid var(--border-color); background: transparent; color: var(--text-secondary); font-size: 12px; line-height: 1.2; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
         .people-field-chip.is-on { border-color: var(--accent-color); color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, transparent); }
@@ -7806,10 +8029,10 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
         <div id="filter-config-body" class="flex-1 overflow-y-auto p-4 space-y-4"></div>
         <div class="flex items-center gap-2 p-4 border-t border-theme flex-shrink-0">
             <input type="hidden" id="edit-filter-id" value="">
-            <button type="button" id="filter-delete-inline-btn" onclick="deleteFilterInput()" class="hidden flex items-center justify-center w-8 h-8 rounded-lg border border-red-500 text-red-500 hover:bg-red-50 transition" title="删除过滤器"><i class="fas fa-trash text-sm"></i></button>
+            <button type="button" id="filter-delete-inline-btn" onclick="deleteFilterInput()" class="hidden flex items-center justify-center w-8 h-8 text-theme-muted hover:text-red-500 transition" title="删除过滤器"><i class="fas fa-trash text-sm"></i></button>
             <div class="flex-1"></div>
-            <button type="button" onclick="closeFilterConfig()" class="flex items-center justify-center w-8 h-8 rounded-lg border border-theme text-theme-secondary hover:bg-theme-secondary transition" title="取消"><i class="fas fa-times text-sm"></i></button>
-            <button type="button" onclick="saveFilterInput()" id="filter-save-btn" class="flex items-center justify-center w-8 h-8 rounded-lg bg-accent text-white hover:bg-accent-hover transition" title="保存"><i class="fas fa-check text-sm"></i></button>
+            <button type="button" onclick="closeFilterConfig()" class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="取消"><i class="fas fa-times text-sm"></i></button>
+            <button type="button" onclick="saveFilterInput()" id="filter-save-btn" class="flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition" title="保存"><i class="fas fa-check text-sm"></i></button>
         </div>
     </aside>
 
@@ -8264,7 +8487,7 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
             <p id="kanbanConfirmMsg" class="text-sm text-theme-secondary leading-relaxed" data-page-node-id="J4ep15CCTeif1uEsfrTmgH"></p>
             <div class="flex justify-end gap-2 mt-5" data-page-node-id="TWAERAeehgnAkhFyWHoOFI">
                 <button onclick="cancelKanbanConfirm()" class="px-4 py-2 rounded-lg text-theme-secondary hover:bg-theme-tertiary transition" data-page-node-id="2oY9Stw0JF8FF0KDTno9Js">取消</button>
-                <button onclick="confirmKanbanConfirm()" class="px-4 py-2 rounded-lg bg-red-500 text-white hover:bg-red-600 transition" data-page-node-id="A2FEVwJDrrtT8QqvfMRT70">确认删除</button>
+                <button onclick="confirmKanbanConfirm()" class="px-4 py-2 rounded-lg tone-solid-red transition" data-page-node-id="A2FEVwJDrrtT8QqvfMRT70">确认删除</button>
             </div>
         </div>
     </div>
@@ -8278,13 +8501,14 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
             <p id="kanbanListDeleteMsg" class="text-sm text-theme-secondary leading-relaxed" data-page-node-id="7Z8e8uv8XNA3dUb738gY2P"></p>
             <div class="flex flex-col gap-2 mt-5" data-page-node-id="6wGX7zf3sTecB5PqFIwAYn">
                 <button id="kanbanListDeleteMoveBtn" onclick="confirmKanbanListDelete(true)" class="px-4 py-2 rounded-lg bg-accent text-white hover:bg-accent-hover transition text-sm" data-page-node-id="V1Me2bjjAOsAIU5JB6ETXn">移入默认清单（保留任务）</button>
-                <button id="kanbanListDeletePurgeBtn" onclick="confirmKanbanListDelete(false)" class="px-4 py-2 rounded-lg bg-red-500 text-white hover:bg-red-600 transition text-sm" data-page-node-id="eE8dc2DFbenXx2bb9nkTwb">删除所有任务</button>
+                <button id="kanbanListDeletePurgeBtn" onclick="confirmKanbanListDelete(false)" class="px-4 py-2 rounded-lg tone-solid-red transition text-sm" data-page-node-id="eE8dc2DFbenXx2bb9nkTwb">删除所有任务</button>
                 <button onclick="closeKanbanListDeleteChoice()" class="px-4 py-2 rounded-lg text-theme-secondary hover:bg-theme-tertiary transition text-sm" data-page-node-id="Xy4p3J1CJYsnuc73p4THuX">取消</button>
             </div>
         </div>
     </div>
 
     <script src="app.js"></script>
+<script src="updater.js"></script>
 <script src="mobile.js"></script>
 </body>
 </html>

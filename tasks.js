@@ -139,7 +139,7 @@ function confirmDeleteTask(taskId) {
         const deleteBtn = el.querySelector('.fa-trash').parentElement;
         if (deleteBtn && !deleteBtn.classList.contains('delete-confirm-btn')) {
             const confirmBtn = document.createElement('button');
-            confirmBtn.className = 'delete-confirm-btn px-3 py-1 text-xs bg-red-500 text-white rounded-lg hover:bg-red-600';
+            confirmBtn.className = 'delete-confirm-btn px-3 py-1 text-xs tone-solid-red rounded-lg';
             confirmBtn.textContent = '确认删除';
             confirmBtn.onclick = (e) => {
                 e.stopPropagation();
@@ -1223,7 +1223,7 @@ function openTaskDetailPanel(taskId, readOnly = false, fromClick = false) {
         document.getElementById('detail-task-notes').classList.add('hidden');
         descInput.classList.remove('hidden');
         _setSubtasksAreaVisible(true);
-        document.getElementById('toggle-mode-btn').innerHTML = '<i class="fas fa-edit text-theme-muted"></i>';
+        document.getElementById('toggle-mode-btn').innerHTML = '<i class="fas fa-pen text-theme-muted"></i>';
         document.getElementById('toggle-mode-btn').title = '文本模式';
     } else {
         document.getElementById('detail-task-notes').classList.remove('hidden');
@@ -1615,7 +1615,7 @@ function toggleTaskMode(event) {
         _setSubtasksAreaVisible(true);
         autoResizeDetailDescription(document.getElementById('detail-task-description'));
         renderSubtasks();
-        document.getElementById('toggle-mode-btn').innerHTML = '<i class="fas fa-edit text-theme-muted"></i>';
+        document.getElementById('toggle-mode-btn').innerHTML = '<i class="fas fa-pen text-theme-muted"></i>';
         document.getElementById('toggle-mode-btn').title = '文本模式';
         setTimeout(() => {
             const firstInput = document.querySelector('#subtasks-container textarea[data-subtask-id]');
@@ -6239,16 +6239,16 @@ function deleteTagInput() {
     tagDeleteConfirming = true;
     const btn = document.getElementById('tag-delete-inline-btn');
     if (btn) {
-        btn.classList.add('bg-red-600', 'border-red-600', 'text-white');
-        btn.classList.remove('border-red-500', 'text-red-500', 'hover:bg-red-50');
+        btn.classList.add('text-red-500');
+        btn.classList.remove('text-theme-muted', 'hover:text-red-500');
         btn.title = '确认删除';
     }
 
     setTimeout(() => {
         tagDeleteConfirming = false;
         if (btn) {
-            btn.classList.remove('bg-red-600', 'border-red-600', 'text-white');
-            btn.classList.add('border-red-500', 'text-red-500', 'hover:bg-red-50');
+            btn.classList.remove('text-red-500');
+            btn.classList.add('text-theme-muted', 'hover:text-red-500');
             btn.title = '删除标签';
         }
     }, 3000);

@@ -698,6 +698,8 @@ function updateRecurringFutureRangeVisibility() {
 }
 
 function openSettingsModal() {
+    // 每次打开都从干净状态开始（搜索过滤会隐藏分区，不能带到下一次）
+    if (typeof resetSettingsSearch === 'function') resetSettingsSearch();
     document.getElementById('settings-default-list').value = settings.defaultListId || 'default';
     document.getElementById('settings-default-important').checked = settings.defaultImportant || false;
     document.getElementById('settings-default-urgent').checked = settings.defaultUrgent || false;
@@ -877,6 +879,8 @@ function closeSettingsModal() {
     // 丢弃视图自定义临时状态（未保存的修改不生效）
     discardVCTemp();
     discardVATemp();
+    // 收起背景轮播的在线图片源快速选择下拉
+    if (typeof hideBgCarouselApiPresets === 'function') hideBgCarouselApiPresets();
     // 页面切换过渡动画：反向收起后再隐藏
     _fxCloseModal('settings-modal');
 }
@@ -964,16 +968,25 @@ function updateBgCarouselStatusUI(force) {
     }
     updateBgImageModeTabs();
     const state = bgCarouselState || {};
+    // 单个输入框按内容识别来源：http(s):// 为在线 API，其余为本地目录
+    const stateIsApi = typeof _bgIsApiUrl === 'function' ? _bgIsApiUrl(state.directory) : false;
     const dirInput = document.getElementById('bg-carousel-directory-input');
+    const draftIsApi = (dirInput && document.activeElement === dirInput)
+        ? (typeof _bgIsApiUrl === 'function' ? _bgIsApiUrl(dirInput.value) : false)
+        : stateIsApi;
     if (dirInput && document.activeElement !== dirInput) dirInput.value = state.directory || '';
+    const jsonInput = document.getElementById('bg-carousel-json-path');
+    if (jsonInput && document.activeElement !== jsonInput) jsonInput.value = state.apiJsonPath || '';
+    // 显隐跟随「正在输入的内容」：5s 轮询不会在用户输入 URL 时把 JSON 字段收起
+    _updateBgCarouselSourceUI(draftIsApi);
     const intervalInput = document.getElementById('bg-carousel-interval-input');
-    if (intervalInput && document.activeElement !== intervalInput) intervalInput.value = state.interval || 30;
+    if (intervalInput && document.activeElement !== intervalInput) intervalInput.value = state.interval || 1;
     const unitSel = document.getElementById('bg-carousel-interval-unit');
-    if (unitSel && document.activeElement !== unitSel) unitSel.value = state.intervalUnit || 'minutes';
+    if (unitSel && document.activeElement !== unitSel) unitSel.value = state.intervalUnit || 'days';
     const orderSel = document.getElementById('bg-carousel-order-select');
     if (orderSel && document.activeElement !== orderSel) orderSel.value = state.order || 'sequential';
 
-    // 当前状态卡：缩略图 + 文件名 + 张数/顺序/下次切换倒计时
+    // 当前状态卡：缩略图 + 来源信息 + 张数/下次切换倒计时
     const statusCard = document.getElementById('bg-carousel-status');
     const emptyHint = document.getElementById('bg-carousel-empty-hint');
     if (state.enabled && state.currentFile) {
@@ -983,13 +996,22 @@ function updateBgCarouselStatusUI(force) {
             const imgSrc = '/api/bg-carousel/image?v=' + state.switchId;
             if (thumb && thumb.getAttribute('src') !== imgSrc) thumb.src = imgSrc;
             const nameEl = document.getElementById('bg-carousel-filename');
-            if (nameEl && nameEl.textContent !== state.currentFile) nameEl.textContent = state.currentFile;
+            const displayName = stateIsApi ? '在线图片' : state.currentFile;
+            if (nameEl && nameEl.textContent !== displayName) nameEl.textContent = displayName;
             const metaEl = document.getElementById('bg-carousel-meta');
             if (metaEl) {
-                const parts = [(state.imageCount || 0) + ' 张'];
-                parts.push(state.order === 'random' ? '随机' : '顺序');
-                const remain = _bgCarouselRemainSeconds(state);
-                if (remain !== null) parts.push(_bgCarouselFormatCountdown(remain) + '后切换');
+                let parts;
+                if (stateIsApi) {
+                    parts = ['在线 API'];
+                    if (state.apiFetching) parts.push('正在获取新图…');
+                } else {
+                    parts = [(state.imageCount || 0) + ' 张'];
+                    parts.push(state.order === 'random' ? '随机' : '顺序');
+                }
+                if (!state.apiFetching) {
+                    const remain = _bgCarouselRemainSeconds(state);
+                    if (remain !== null) parts.push(_bgCarouselFormatCountdown(remain) + '后切换');
+                }
                 const metaText = parts.join(' · ');
                 if (metaEl.textContent !== metaText) metaEl.textContent = metaText;
             }
@@ -997,7 +1019,18 @@ function updateBgCarouselStatusUI(force) {
         if (emptyHint) emptyHint.classList.add('hidden');
     } else {
         if (statusCard) statusCard.classList.add('hidden');
-        if (emptyHint) emptyHint.classList.remove('hidden');
+        if (emptyHint) {
+            emptyHint.classList.remove('hidden');
+            const hint = _bgCarouselHintText(state, stateIsApi);
+            if (emptyHint.textContent !== hint) emptyHint.textContent = hint;
+        }
+    }
+
+    // 「下一张」在在线 API 模式下语义为「立即获取」
+    const nextBtn = document.getElementById('bg-carousel-next-btn');
+    if (nextBtn) {
+        const label = stateIsApi ? '立即获取' : '下一张';
+        if (nextBtn.textContent.trim() !== label) nextBtn.textContent = label;
     }
 
     // 固定配色 + 轮播：低对比度图可读性风险提示（PRD 6）
@@ -1006,6 +1039,37 @@ function updateBgCarouselStatusUI(force) {
         const usingExtracted = BG_EXTRACTED_PALETTE_KEYS.indexOf(settings.themePalette) !== -1;
         warn.classList.toggle('hidden', !(state.enabled && !usingExtracted));
     }
+}
+
+// 在线 API 附加项 / 本地目录顺序设置：按输入内容自动显隐（不增加来源开关）
+function _updateBgCarouselSourceUI(isApi) {
+    const apiExtra = document.getElementById('bg-carousel-api-extra');
+    if (apiExtra) apiExtra.classList.toggle('hidden', !isApi);
+    const orderWrap = document.getElementById('bg-carousel-order-wrap');
+    if (orderWrap) orderWrap.classList.toggle('hidden', !!isApi);
+    // API 模式只剩「切换间隔」一列：改为单列铺满，避免右侧留空
+    const grid = document.getElementById('bg-carousel-options-grid');
+    if (grid) {
+        grid.classList.toggle('grid-cols-1', !!isApi);
+        grid.classList.toggle('grid-cols-2', !isApi);
+    }
+}
+
+// 输入框即时反馈：用户键入 http(s):// 时立刻展开 JSON 字段路径
+function onBgCarouselSourceInput(value) {
+    const isApi = typeof _bgIsApiUrl === 'function' ? _bgIsApiUrl(value) : false;
+    _updateBgCarouselSourceUI(isApi);
+}
+
+// 空态提示文案：拉取中优先提示进度，其次展示服务端错误与来源引导
+function _bgCarouselHintText(state, isApi) {
+    if (isApi && state && state.apiFetching) return '正在获取在线图片…';
+    if (state && state.error && typeof _bgCarouselErrorText === 'function') {
+        return _bgCarouselErrorText(state.error);
+    }
+    if (isApi) return '正在等待在线图片…';
+    if (!state || !state.directory) return '请输入图片目录或在线 API 地址';
+    return '目录为空或目录中没有有效图片（支持 JPG / PNG / GIF / WebP）';
 }
 
 function _bgCarouselRemainSeconds(state) {
@@ -1027,14 +1091,88 @@ function _bgCarouselFormatCountdown(sec) {
     return h2 ? (d + ' 天 ' + h2 + ' 小时') : (d + ' 天');
 }
 
-// 目录输入框 change/回车提交（目录无效时服务端拒绝并提示，状态回填为原值）
+// 目录/API 输入框 change/回车提交（本地目录不存在或 URL 非法时服务端拒绝并提示，状态回填为原值）
 function applyBgCarouselDirectory(value) {
+    hideBgCarouselApiPresets();
     const dir = (value || '').trim();
     if (!dir) {
-        showToast('请输入或选择图片目录', 'warning');
+        showToast('请输入图片目录或在线 API 地址', 'warning');
         return;
     }
     bgCarouselUpdateConfig({ directory: dir });
+}
+
+// 在线 API 模式下可选的 JSON 字段路径（留空则自动识别常见字段）
+function applyBgCarouselJsonPath(value) {
+    bgCarouselUpdateConfig({ apiJsonPath: (value || '').trim() });
+}
+
+// ==================== 在线图片源快速选择 ====================
+// 点击目录/API 输入框时在下方呼出，与任务时间快速选择同款下拉交互。
+const BG_CAROUSEL_API_PRESETS = [
+    { name: '必应壁纸（每日）', hint: '每天一张', url: 'https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=zh-CN', jsonPath: '' },
+    { name: '必应壁纸（国内）', hint: '每天一张', url: 'https://cn.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=zh-CN', jsonPath: '' },
+    { name: '随机图片', hint: '每次随机', url: 'https://picsum.photos/1920/1080?random={timestamp}', jsonPath: '' }
+];
+let _bgApiPresetsBound = false;
+
+function _bgApiPresetsEl() {
+    return document.getElementById('bg-carousel-api-presets');
+}
+
+function _renderBgApiPresets() {
+    const el = _bgApiPresetsEl();
+    if (!el || el.dataset.rendered === '1') return;
+    el.dataset.rendered = '1';
+    el.innerHTML = BG_CAROUSEL_API_PRESETS.map(function (p, i) {
+        return '<button type="button" data-preset-index="' + i + '" ' +
+            'onmousedown="event.preventDefault()" onclick="applyBgCarouselApiPreset(' + i + ')" ' +
+            'class="w-full px-3 py-2 text-left text-sm text-theme-secondary hover:bg-theme-secondary hover:text-theme-primary transition flex items-center justify-between gap-3">' +
+            '<span class="truncate">' + escapeHtml(p.name) + '</span>' +
+            '<span class="text-xs text-theme-muted shrink-0">' + escapeHtml(p.hint) + '</span>' +
+            '</button>';
+    }).join('');
+}
+
+function _bindBgApiPresets() {
+    if (_bgApiPresetsBound) return;
+    _bgApiPresetsBound = true;
+    document.addEventListener('click', function (e) {
+        const el = _bgApiPresetsEl();
+        if (!el || el.classList.contains('hidden')) return;
+        if (el.contains(e.target)) return;
+        if (e.target && e.target.closest && e.target.closest('#bg-carousel-directory-input')) return;
+        hideBgCarouselApiPresets();
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') hideBgCarouselApiPresets();
+    });
+}
+
+function showBgCarouselApiPresets() {
+    const el = _bgApiPresetsEl();
+    if (!el) return;
+    _bindBgApiPresets();
+    _renderBgApiPresets();
+    el.classList.remove('hidden');
+}
+
+function hideBgCarouselApiPresets() {
+    const el = _bgApiPresetsEl();
+    if (el) el.classList.add('hidden');
+}
+
+// 选中预制源：回填输入框并立即提交（JSON 路径留空走自动识别）
+function applyBgCarouselApiPreset(index) {
+    const preset = BG_CAROUSEL_API_PRESETS[index];
+    if (!preset) return;
+    const dirInput = document.getElementById('bg-carousel-directory-input');
+    if (dirInput) dirInput.value = preset.url;
+    const jsonInput = document.getElementById('bg-carousel-json-path');
+    if (jsonInput) jsonInput.value = preset.jsonPath || '';
+    onBgCarouselSourceInput(preset.url);
+    hideBgCarouselApiPresets();
+    bgCarouselUpdateConfig({ directory: preset.url, apiJsonPath: preset.jsonPath || '' });
 }
 
 // 「选择目录」：优先服务端系统对话框（tkinter / Qt / zenity 等）；
@@ -1051,6 +1189,7 @@ async function bgCarouselSelectDirectory() {
         if (result && result.success && result.path) {
             const dirInput = document.getElementById('bg-carousel-directory-input');
             if (dirInput) dirInput.value = result.path;
+            onBgCarouselSourceInput(result.path);
             const state = await bgCarouselUpdateConfig({ directory: result.path });
             if (state && state.success !== false) showToast('轮播目录已更新', 'success', 'short');
         } else if (result && (result.reason === 'unavailable' || result.reason === 'error')) {
@@ -1124,6 +1263,7 @@ async function bgDirBrowserConfirm() {
     }
     const dirInput = document.getElementById('bg-carousel-directory-input');
     if (dirInput) dirInput.value = path;
+    onBgCarouselSourceInput(path);
     closeBgDirBrowser();
     const state = await bgCarouselUpdateConfig({ directory: path });
     if (state && state.success !== false) showToast('轮播目录已更新', 'success', 'short');
@@ -1224,7 +1364,7 @@ function onBgCarouselOrderChange() {
 // 1) 点击时立即高亮目标项，并在平滑滚动期间锁定滚动联动；
 // 2) 滚动真正停止后按「容器顶部最近且未越过顶部」的 section 校正；
 // 3) 不再用 IntersectionObserver 取「top 最小」的可见项——上一节已滚出视口上方时
-//    其 top 为负，会被误判为当前节（表现为点「番茄计时设置」却高亮「命令面板」）。
+//    其 top 为负，会被误判为当前节（表现为点「番茄专注」却高亮「快速添加与时间解析」）。
 let _settingsNavObserver = null; // 保留原变量名作为「已初始化」标志，实际保存滚动监听器
 let _settingsNavClickLock = false;
 let _settingsNavRaf = null;
@@ -1239,6 +1379,10 @@ function _setSettingsNavActive(id) {
     _settingsNavItems().forEach(function (n) {
         n.classList.toggle('settings-nav-active', n.dataset.target === id);
     });
+    // 进入「关于」时触发版本检查（仅在线版；updater.js 内部有幂等守卫）
+    if (id === 'settings-section-about' && typeof onAboutSectionShown === 'function') {
+        onAboutSectionShown();
+    }
 }
 
 function _settingsNavSectionAtTop() {
@@ -1267,8 +1411,123 @@ function _settingsNavSectionAtTop() {
 
 function _updateSettingsNavFromScroll() {
     if (_settingsNavClickLock) return;
+    if (_settingsSearchFiltering) return;
     const best = _settingsNavSectionAtTop();
     if (best) _setSettingsNavActive(best.id);
+}
+
+// ==================== 设置面板搜索 ====================
+// 按关键词过滤分区：隐藏不匹配的分区与其左侧导航项，并把内容区跳到首个匹配分区。
+// 过滤期间暂停滚动联动高亮（隐藏分区的 top 恒为 0，参与位置判断会误判）。
+let _settingsSearchFiltering = false;
+
+function toggleSettingsSearch(force) {
+    const bar = document.getElementById('settings-search-bar');
+    const input = document.getElementById('settings-search-input');
+    const btn = document.getElementById('settings-search-toggle');
+    if (!bar || !input) return;
+    const open = (typeof force === 'boolean') ? force : bar.classList.contains('hidden');
+    bar.classList.toggle('hidden', !open);
+    if (btn) {
+        btn.classList.toggle('bg-theme-tertiary', open);
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        const icon = btn.querySelector('i');
+        if (icon) {
+            icon.classList.toggle('text-accent', open);
+            icon.classList.toggle('text-theme-muted', !open);
+        }
+    }
+    if (open) {
+        requestAnimationFrame(function () { input.focus(); });
+    } else {
+        input.value = '';
+        _syncSearchClearBtn(input);
+        _applySettingsSearch('');
+    }
+}
+
+function onSettingsSearchInput(value) {
+    _applySettingsSearch(String(value || ''));
+}
+
+// 打开/关闭设置面板时复位：收起搜索框、清空关键词、恢复全部分区
+function resetSettingsSearch() {
+    const bar = document.getElementById('settings-search-bar');
+    const input = document.getElementById('settings-search-input');
+    const btn = document.getElementById('settings-search-toggle');
+    if (bar) bar.classList.add('hidden');
+    if (input) {
+        if (input.value) input.value = '';
+        _syncSearchClearBtn(input);
+    }
+    if (btn) {
+        btn.classList.remove('bg-theme-tertiary');
+        btn.setAttribute('aria-expanded', 'false');
+        const icon = btn.querySelector('i');
+        if (icon) {
+            icon.classList.remove('text-accent');
+            icon.classList.add('text-theme-muted');
+        }
+    }
+    _applySettingsSearch('', true);
+}
+
+function _applySettingsSearch(raw, skipNavUpdate) {
+    const q = String(raw || '').trim().toLowerCase();
+    const scrollEl = document.getElementById('settings-content-scroll');
+    const nav = document.getElementById('settings-nav');
+    if (!scrollEl || !nav) return;
+
+    const items = _settingsNavItems();
+    const wrapper = nav.querySelector('.space-y-4');
+    const groups = wrapper ? Array.prototype.slice.call(wrapper.children) : [];
+    let firstMatch = null;
+
+    items.forEach(function (item) {
+        const section = document.getElementById(item.dataset.target);
+        // 分区全文 + 导航文案共同参与匹配：既可按分区名，也可按分区内任意设置项名称搜到
+        const haystack = ((section ? section.textContent : '') + ' ' + item.textContent).toLowerCase();
+        const matched = !q || haystack.indexOf(q) !== -1;
+        const li = item.closest('li');
+        if (li) li.classList.toggle('hidden', !matched);
+        if (section) section.classList.toggle('hidden', !matched);
+        if (matched && !firstMatch) firstMatch = item;
+    });
+
+    // 组标题在组内无可见项时一并隐藏
+    groups.forEach(function (group) {
+        const lis = group.querySelectorAll('li');
+        let any = false;
+        for (let i = 0; i < lis.length; i++) {
+            if (!lis[i].classList.contains('hidden')) { any = true; break; }
+        }
+        group.classList.toggle('hidden', !any);
+    });
+
+    // 空结果提示：首次搜索时创建，后续复用
+    let empty = document.getElementById('settings-search-empty');
+    if (q) {
+        if (!empty) {
+            empty = document.createElement('div');
+            empty.id = 'settings-search-empty';
+            empty.className = 'hidden py-12 text-center text-sm text-theme-muted';
+            empty.textContent = '未找到匹配的设置项';
+            const list = scrollEl.querySelector('.space-y-6') || scrollEl;
+            list.appendChild(empty);
+        }
+        empty.classList.toggle('hidden', !!firstMatch);
+    } else if (empty) {
+        empty.classList.add('hidden');
+    }
+
+    _settingsSearchFiltering = !!q;
+    if (q) {
+        // 隐藏项不占位，首个匹配分区自然落在顶部
+        scrollEl.scrollTop = 0;
+        _setSettingsNavActive(firstMatch ? firstMatch.dataset.target : '');
+    } else if (!skipNavUpdate) {
+        _updateSettingsNavFromScroll();
+    }
 }
 
 function initSettingsNav() {
@@ -1776,6 +2035,8 @@ function applyDisplaySettings() {
     document.body.classList.toggle('fx-low', _isLowEndDevice());
     // 开关切换后刷新视图按钮（激活态高亮在指示条/背景色两种形态间切换）
     if (typeof updateViewButtons === 'function') updateViewButtons();
+    // 侧栏选中高亮指示条同样在「滑动指示条 / 逐项底色」间即时切换
+    if (typeof _updateSidebarIndicator === 'function') _updateSidebarIndicator();
 
     // 若番茄页面可见，立即刷新动画以应用新设置
     const pomodoroPage = document.getElementById('pomodoro-page');
@@ -2855,8 +3116,8 @@ function _openColorPicker(paletteKey, field, currentColor, anchorEl) {
             presets.map(function(c) { return '<div class="preset-color flex-1 h-6 rounded cursor-pointer border border-theme hover:scale-110 transition" style="background-color:' + c + ';" data-color="' + c + '" title="' + c + '"></div>'; }).join('') +
         '</div>' +
         '<div class="flex justify-end gap-2">' +
-            '<button id="inline-cancel-btn" class="flex items-center justify-center w-8 h-8 rounded-lg border border-theme text-theme-secondary hover:bg-theme-secondary transition" title="取消"><i class="fas fa-times text-sm"></i></button>' +
-            '<button id="inline-save-btn" class="flex items-center justify-center w-8 h-8 rounded-lg bg-accent text-white hover:bg-accent-hover transition" title="保存"><i class="fas fa-check text-sm"></i></button>' +
+            '<button id="inline-cancel-btn" class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="取消"><i class="fas fa-times text-sm"></i></button>' +
+            '<button id="inline-save-btn" class="flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition" title="保存"><i class="fas fa-check text-sm"></i></button>' +
         '</div>';
 
     document.body.appendChild(picker);

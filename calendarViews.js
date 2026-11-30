@@ -1550,10 +1550,10 @@ function openMonthDayPopover(dateStr) {
                     </div>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button onclick="event.stopPropagation(); closeMonthDayPopover(true); openAddTaskModal('${dateStr}')" class="w-8 h-8 rounded-full border-2 border-purple-500 text-purple-500 flex items-center justify-center hover:bg-purple-500 hover:text-white transition" title="添加任务">
+                    <button onclick="event.stopPropagation(); closeMonthDayPopover(true); openAddTaskModal('${dateStr}')" class="w-9 h-9 rounded-full border-2 border-purple-500 text-purple-500 flex items-center justify-center hover:bg-purple-500 hover:text-white transition" title="添加任务">
                         <i class="fas fa-plus"></i>
                     </button>
-                    <button onclick="event.stopPropagation(); closeMonthDayPopover()" class="w-8 h-8 rounded-full hover:bg-theme-tertiary text-theme-secondary flex items-center justify-center transition" title="关闭">
+                    <button onclick="event.stopPropagation(); closeMonthDayPopover()" class="w-9 h-9 rounded-full hover:bg-theme-tertiary text-theme-secondary flex items-center justify-center transition" title="关闭">
                         <i class="fas fa-times"></i>
                     </button>
                 </div>

@@ -111,8 +111,8 @@ function renderHolidayView(container) {
                 '<div class="flex items-center justify-between p-4 pb-2 flex-shrink-0">' +
                     '<h1 class="text-2xl font-bold text-theme-primary">设置节假日与调休</h1>' +
                     '<div class="flex items-center gap-3">' +
-                        '<label for="holiday-import-file" id="holiday-import-btn" class="w-10 h-10 rounded-full border-2 border-accent text-accent flex items-center justify-center hover:bg-accent hover:text-white transition cursor-pointer" title="导入 JSON"><i class="fas fa-download"></i></label>' +
-                        '<button onclick="exportHolidayJSON()" class="w-10 h-10 rounded-full border-2 border-green-500 text-green-500 flex items-center justify-center hover:bg-green-500 hover:text-white transition" title="导出 JSON"><i class="fas fa-upload"></i></button>' +
+                        '<label for="holiday-import-file" id="holiday-import-btn" class="w-10 h-10 rounded-full border-2 border-accent text-accent flex items-center justify-center hover:bg-accent hover:text-white active:bg-accent-hover active:scale-95 transition cursor-pointer" title="导入 JSON"><i class="fas fa-download"></i></label>' +
+                        '<button onclick="exportHolidayJSON()" class="w-10 h-10 rounded-full border-2 border-green-500 text-green-500 flex items-center justify-center hover:bg-green-500 hover:text-white active:bg-green-600 active:scale-95 transition" title="导出 JSON"><i class="fas fa-upload"></i></button>' +
                         '<button onclick="closeHolidayView()" class="w-10 h-10 rounded-full border-2 border-slate-400 text-slate-500 flex items-center justify-center hover:bg-slate-400 hover:text-white active:bg-slate-500 active:scale-95 transition" title="返回"><i class="fas fa-arrow-left"></i></button>' +
                         '<input type="file" id="holiday-import-file" accept=".json" class="hidden" onchange="handleHolidayImport(this.files[0])">' +
                     '</div>' +
@@ -544,11 +544,12 @@ function renderSectionView(group, section) {
         holidayDeleteConfirming.type === section.type &&
         holidayDeleteConfirming.festival === section.festival;
 
-    const deleteBtnClass = isDeleteConfirming
-        ? 'tone-solid-red'
-        : 'tone-outline-red';
+    const actionBtnBase = 'flex items-center justify-center w-8 h-8 flex-shrink-0 transition ';
+    const deleteBtnClass = actionBtnBase + (isDeleteConfirming
+        ? 'text-red-500'
+        : 'text-theme-muted hover:text-red-500');
     const deleteBtnTitle = isDeleteConfirming ? '确认删除' : '删除';
-    const editBtnClass = 'tone-outline-accent';
+    const editBtnClass = actionBtnBase + 'text-theme-muted hover:text-theme-primary';
 
     // "其他"分组显示名称
     const nameSpan = group.isOther
@@ -559,11 +560,11 @@ function renderSectionView(group, section) {
         <span class="px-1.5 py-0.5 rounded text-xs font-medium ${typeBadgeClass} flex-shrink-0">${typeLabel}</span>
         ${nameSpan}
         <span class="text-sm text-theme-primary flex-1">${datesText}</span>
-        <div class="flex gap-1 flex-shrink-0">
-            <button onclick="editSection('${group.name}', '${section.type}', '${section.festival}')" class="flex items-center justify-center w-8 h-8 rounded-lg border ${editBtnClass} transition" title="编辑">
-                <i class="fas fa-edit text-sm"></i>
+        <div class="holiday-row-actions flex gap-1 flex-shrink-0">
+            <button onclick="editSection('${group.name}', '${section.type}', '${section.festival}')" class="${editBtnClass}" title="编辑">
+                <i class="fas fa-pen text-sm"></i>
             </button>
-            <button onclick="deleteSection('${group.name}', '${section.type}', '${section.festival}')" class="flex items-center justify-center w-8 h-8 rounded-lg border ${deleteBtnClass} transition" title="${deleteBtnTitle}">
+            <button onclick="deleteSection('${group.name}', '${section.type}', '${section.festival}')" class="${deleteBtnClass}" title="${deleteBtnTitle}">
                 <i class="fas fa-trash text-sm"></i>
             </button>
         </div>
@@ -605,7 +606,7 @@ function renderEditForm(group, section, isAdd) {
                 class="flex-1 px-2 py-1.5 text-sm border border-theme rounded-lg bg-theme-primary text-theme-primary"
                 aria-label="日期范围">
             <button id="holiday-calendar-btn" onclick="openHolidayDatePicker(event)"
-                class="flex items-center justify-center w-8 h-8 rounded-lg border border-theme text-theme-secondary hover:bg-theme-primary transition" title="选择日期">
+                class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="选择日期">
                 <i class="fas fa-calendar text-sm"></i>
             </button>
         </div>
@@ -634,11 +635,11 @@ function renderEditForm(group, section, isAdd) {
             </div>
             <div class="flex gap-1 flex-shrink-0">
                 <button onclick="saveSection('${groupKey}', '${typeValue}', '${festival}', ${isAdd})"
-                    class="flex items-center justify-center w-8 h-8 rounded-lg border border-green-500 text-green-500 hover:bg-green-500 hover:text-white transition" title="保存">
+                    class="flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition" title="保存">
                     <i class="fas fa-check text-sm"></i>
                 </button>
                 <button onclick="cancelHolidayEdit()"
-                    class="flex items-center justify-center w-8 h-8 rounded-lg border border-theme text-theme-secondary hover:bg-theme-primary transition" title="取消">
+                    class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="取消">
                     <i class="fas fa-times text-sm"></i>
                 </button>
             </div>

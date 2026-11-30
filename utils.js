@@ -1620,6 +1620,321 @@ function getDescendantListIds(folderId) {
     return acc;
 }
 
+// ==================== 清单集（清单文件夹）选择解析 ====================
+// 过滤器 / 摘要共用：清单集是 isFolder 节点，选中后按 folderId 动态展开其全部叶子清单。
+// 约定：folderIds 存清单集引用，listIds 存显式叶子；两者并集构成最终清单范围。
+
+// ancestorId 是否为 nodeId 的祖先（含间接）；nodeId 可以是清单或清单集
+function isListAncestor(ancestorId, nodeId) {
+    if (!ancestorId || !nodeId || ancestorId === nodeId) return false;
+    let cur = (lists || []).find(l => l.id === nodeId);
+    const guard = new Set();
+    while (cur && cur.parentId && !guard.has(cur.id)) {
+        guard.add(cur.id);
+        if (cur.parentId === ancestorId) return true;
+        cur = (lists || []).find(l => l.id === cur.parentId);
+    }
+    return false;
+}
+
+// 当前可见的叶子清单（未归档、非清单集、非外部订阅专属清单）
+function getVisibleLeafLists() {
+    return (lists || []).filter(l => l && !l.archived && !l.isFolder && !shouldHideExternalList(l));
+}
+
+// 清单集完整路径（用于重名消歧与 tooltip）
+function getListFolderPath(folderId) {
+    const names = [];
+    const guard = new Set();
+    let cur = (lists || []).find(l => l.id === folderId);
+    while (cur && !guard.has(cur.id)) {
+        guard.add(cur.id);
+        names.unshift(cur.name || '未命名清单集');
+        cur = cur.parentId ? (lists || []).find(l => l.id === cur.parentId) : null;
+    }
+    return names.join(' / ');
+}
+
+// 顶部清单集栏数据：可见叶子 / 有可见叶子的清单集（按 lists 先序，含嵌套）/ 独立清单叶子 id
+// 缓存按清单树签名失效：过滤器栏、计数、重置等会多次调用，避免重复 O(文件夹 × 清单) 遍历
+let _listSetDefsCache = null;
+let _listSetDefsCacheSig = '';
+
+function _listSetDefsSignature() {
+    return (lists || []).map(l => [
+        l.id || '',
+        l.parentId || '',
+        l.isFolder ? '1' : '0',
+        l.archived ? '1' : '0',
+        l.name || '',
+        l.color || '',
+        l.extSourceId ? '1' : '0'
+    ].join(':')).join('|');
+}
+
+function buildListSetDefs() {
+    const sig = _listSetDefsSignature();
+    if (_listSetDefsCache && sig === _listSetDefsCacheSig) return _listSetDefsCache;
+
+    const leaves = getVisibleLeafLists();
+    const folders = [];
+    (lists || []).forEach(l => {
+        if (!l || !l.isFolder || l.archived || shouldHideExternalList(l)) return;
+        const desc = getDescendantListIds(l.id);
+        const leafIds = [];
+        leaves.forEach(leaf => { if (desc.has(leaf.id)) leafIds.push(leaf.id); });
+        if (!leafIds.length) return;
+        folders.push({
+            id: l.id,
+            name: l.name || '未命名清单集',
+            path: getListFolderPath(l.id),
+            leafIds: leafIds
+        });
+    });
+    const ungrouped = leaves
+        .filter(l => !l.parentId || !(lists || []).some(p => p.id === l.parentId))
+        .map(l => l.id);
+    _listSetDefsCacheSig = sig;
+    _listSetDefsCache = { leaves: leaves, folders: folders, ungrouped: ungrouped };
+    return _listSetDefsCache;
+}
+
+// 是否配置了清单范围条件（listIds 或 folderIds 任一非空）
+function hasListFilterCondition(c) {
+    return !!c && (((Array.isArray(c.listIds) && c.listIds.length > 0)) ||
+        ((Array.isArray(c.folderIds) && c.folderIds.length > 0)));
+}
+
+// 解析最终清单范围：显式叶子 ∪ 清单集全部后代叶子；自动排除归档 / 隐藏清单
+function resolveListSelectionSet(c, defs) {
+    const out = new Set();
+    if (!c) return out;
+    const d = defs || buildListSetDefs();
+    const leafIdSet = new Set(d.leaves.map(l => l.id));
+    const folderMap = new Map(d.folders.map(f => [f.id, f]));
+    (Array.isArray(c.listIds) ? c.listIds : []).forEach(id => {
+        if (leafIdSet.has(id)) out.add(id);
+    });
+    (Array.isArray(c.folderIds) ? c.folderIds : []).forEach(fid => {
+        const def = folderMap.get(fid);
+        if (def) def.leafIds.forEach(id => out.add(id));
+    });
+    return out;
+}
+
+// 归一化选择状态（state: { listIds:Set, folderIds:Set }）
+// - 清单集引用只保留最顶层，去掉被其它已选清单集覆盖的后代引用
+// - 显式叶子去掉已被已选清单集覆盖的项
+// - dropInvalid=true 时丢弃失效 id；过滤器保留失效 id，避免保存后条件被意外放宽
+function normalizeListSelectionState(state, opts) {
+    if (!state) return state;
+    const dropInvalid = !!(opts && opts.dropInvalid);
+    const defs = buildListSetDefs();
+    const leafIdSet = new Set(defs.leaves.map(l => l.id));
+    const folderMap = new Map(defs.folders.map(f => [f.id, f]));
+
+    let folderIds = Array.from(state.folderIds || []);
+    let listIds = Array.from(state.listIds || []);
+
+    if (dropInvalid) {
+        folderIds = folderIds.filter(id => folderMap.has(id));
+        listIds = listIds.filter(id => leafIdSet.has(id));
+    }
+
+    folderIds = folderIds.filter(id => {
+        if (!folderMap.has(id)) return true;
+        return !folderIds.some(other =>
+            other !== id && folderMap.has(other) && isListAncestor(other, id));
+    });
+
+    const covered = new Set();
+    folderIds.forEach(fid => {
+        const def = folderMap.get(fid);
+        if (def) def.leafIds.forEach(id => covered.add(id));
+    });
+    listIds = listIds.filter(id => !covered.has(id));
+
+    // 原地更新 Set，保证调用方持有的引用（过滤器 _filterConfigPicks）同步生效
+    if (state.folderIds instanceof Set) {
+        state.folderIds.clear();
+        folderIds.forEach(id => state.folderIds.add(id));
+    } else {
+        state.folderIds = new Set(folderIds);
+    }
+    if (state.listIds instanceof Set) {
+        state.listIds.clear();
+        listIds.forEach(id => state.listIds.add(id));
+    } else {
+        state.listIds = new Set(listIds);
+    }
+    return state;
+}
+
+// 某叶子是否已在当前选择中（显式选中，或被某个已选清单集覆盖）
+function listSelectionHasLeaf(state, leafId) {
+    if (!state || !leafId) return false;
+    if (state.listIds && state.listIds.has(leafId)) return true;
+    if (!state.folderIds || !state.folderIds.size) return false;
+    for (const fid of state.folderIds) {
+        if (isListAncestor(fid, leafId)) return true;
+    }
+    return false;
+}
+
+// 覆盖 node 的已选清单集（归一化后最多一个）
+function getSelectedListAncestorFolder(state, nodeId) {
+    if (!state || !state.folderIds || !state.folderIds.size || !nodeId) return null;
+    for (const fid of state.folderIds) {
+        if (isListAncestor(fid, nodeId)) return fid;
+    }
+    return null;
+}
+
+// 清单集勾选态：none / some / all
+function getFolderSelectionState(state, folderId, defs) {
+    const d = defs || buildListSetDefs();
+    const def = d.folders.find(f => f.id === folderId);
+    if (!def || !def.leafIds.length) return { state: 'none', selected: 0, total: 0 };
+    let selected = 0;
+    def.leafIds.forEach(id => { if (listSelectionHasLeaf(state, id)) selected++; });
+    return {
+        state: selected === 0 ? 'none' : (selected === def.leafIds.length ? 'all' : 'some'),
+        selected: selected,
+        total: def.leafIds.length
+    };
+}
+
+// 整组勾选 / 取消。取消被上层清单集覆盖的嵌套清单集时，降级为「上层其余叶子」的显式子集。
+function toggleListSelectionFolder(state, folderId) {
+    if (!state) return false;
+    const defs = buildListSetDefs();
+    const def = defs.folders.find(f => f.id === folderId);
+    if (!def) return false;
+    const info = getFolderSelectionState(state, folderId, defs);
+
+    if (info.state !== 'all') {
+        state.folderIds.add(folderId);
+        def.leafIds.forEach(id => state.listIds.delete(id));
+        Array.from(state.folderIds).forEach(fid => {
+            if (fid !== folderId && isListAncestor(folderId, fid)) state.folderIds.delete(fid);
+        });
+    } else {
+        const ancestor = getSelectedListAncestorFolder(state, folderId);
+        if (ancestor) {
+            const ancDef = defs.folders.find(f => f.id === ancestor);
+            state.folderIds.delete(ancestor);
+            if (ancDef) {
+                ancDef.leafIds.forEach(id => {
+                    if (!isListAncestor(folderId, id)) state.listIds.add(id);
+                });
+            }
+            Array.from(state.folderIds).forEach(fid => {
+                if (isListAncestor(ancestor, fid)) state.folderIds.delete(fid);
+            });
+        } else {
+            state.folderIds.delete(folderId);
+            def.leafIds.forEach(id => state.listIds.delete(id));
+            Array.from(state.folderIds).forEach(fid => {
+                if (isListAncestor(folderId, fid)) state.folderIds.delete(fid);
+            });
+        }
+    }
+    normalizeListSelectionState(state);
+    return true;
+}
+
+// 单个清单勾选 / 取消；若被已选清单集覆盖，取消时按「整组减一项」降级为显式子集
+function toggleListSelectionLeaf(state, leafId) {
+    if (!state) return false;
+    const defs = buildListSetDefs();
+    if (!defs.leaves.some(l => l.id === leafId)) return false;
+
+    if (listSelectionHasLeaf(state, leafId)) {
+        const ancestor = getSelectedListAncestorFolder(state, leafId);
+        if (ancestor) {
+            const ancDef = defs.folders.find(f => f.id === ancestor);
+            state.folderIds.delete(ancestor);
+            if (ancDef) {
+                ancDef.leafIds.forEach(id => {
+                    if (id !== leafId) state.listIds.add(id);
+                });
+            }
+            Array.from(state.folderIds).forEach(fid => {
+                if (isListAncestor(ancestor, fid)) state.folderIds.delete(fid);
+            });
+        } else {
+            state.listIds.delete(leafId);
+        }
+    } else {
+        state.listIds.add(leafId);
+    }
+    normalizeListSelectionState(state);
+    return true;
+}
+
+// 顶部清单集栏 HTML（过滤器与摘要共用）
+function buildListSetChipsHtml(state, activeScope) {
+    const defs = buildListSetDefs();
+    // 没有清单集时不显示顶部范围栏，保持原有平铺清单体验
+    if (!defs.folders.length) return '';
+    const scope = (activeScope === '__all__' || activeScope === '__ungrouped__' ||
+        defs.folders.some(f => f.id === activeScope)) ? activeScope : '__all__';
+    const nameCounts = {};
+    defs.folders.forEach(f => { nameCounts[f.name] = (nameCounts[f.name] || 0) + 1; });
+    const parts = [];
+
+    const tabHtml = (scopeId, label, title, active, stateHtml) =>
+        '<button type="button" class="filter-list-tab' + (active ? ' is-active' : '') + '" ' +
+            'data-set-scope="' + escapeHtml(scopeId) + '" ' +
+            'aria-current="' + (active ? 'true' : 'false') + '" ' +
+            'aria-label="' + escapeHtml(title) + '" ' +
+            'title="' + escapeHtml(title) + '">' +
+            '<span class="filter-list-tab-name">' + escapeHtml(label) + '</span>' +
+            (stateHtml || '') +
+        '</button>';
+
+    parts.push(tabHtml('__all__', '全部', '显示所有清单', scope === '__all__', ''));
+
+    defs.folders.forEach(f => {
+        const label = nameCounts[f.name] > 1 ? f.path : f.name;
+        const info = getFolderSelectionState(state, f.id, defs);
+        const stateText = info.state === 'all' ? '已全选' : (info.state === 'some' ? '部分选中' : '未选中');
+        const stateHtml = info.state === 'all'
+            ? '<span class="filter-list-tab-state" aria-hidden="true">✓</span>'
+            : (info.state === 'some'
+                ? '<span class="filter-list-tab-state" aria-hidden="true">–</span>'
+                : '');
+        parts.push(tabHtml(
+            f.id,
+            label,
+            f.path + ' · ' + f.leafIds.length + ' 个清单 · ' + stateText,
+            scope === f.id,
+            stateHtml
+        ));
+    });
+
+    if (defs.ungrouped.length) {
+        parts.push(tabHtml('__ungrouped__', '独立清单', '显示未归入清单集的独立清单', scope === '__ungrouped__', ''));
+    }
+
+    // 当前范围是真实清单集时，提供组级文字动作；全部/独立清单只是范围，不提供
+    if (scope !== '__all__' && scope !== '__ungrouped__') {
+        const def = defs.folders.find(f => f.id === scope);
+        if (def) {
+            const info = getFolderSelectionState(state, def.id, defs);
+            const isAll = info.state === 'all';
+            const actionType = isAll ? 'clear' : 'all';
+            const actionLabel = isAll ? '清除' : '全选';
+            const actionTitle = (isAll ? '清除清单集：' : '全选清单集：') + def.name;
+            parts.push('<button type="button" class="filter-list-tab-action" ' +
+                'data-set-action="' + actionType + '" data-set-action-scope="' + escapeHtml(def.id) + '" ' +
+                'title="' + escapeHtml(actionTitle) + '" aria-label="' + escapeHtml(actionTitle) + '">' +
+                actionLabel + '</button>');
+        }
+    }
+    return parts.join('');
+}
+
 // 各条件被预计算为闭包/集合，循环内一次判断全部通过才入结果数组。
 function filterTasks(taskList, opts) {
     // 预计算各筛选条件（在循环外完成，避免每任务重复计算）
@@ -1652,7 +1967,8 @@ function filterTasks(taskList, opts) {
         if (customFilter && customFilter.conditions) {
             const c = customFilter.conditions;
             cf = {};
-            if (c.listIds && c.listIds.length > 0) cf.listSet = new Set(c.listIds);
+            // 清单范围：显式叶子 + 清单集动态展开；空解析结果也要作为“条件为空”生效
+            if (hasListFilterCondition(c)) cf.listSet = resolveListSelectionSet(c);
             if (c.tagIds && c.tagIds.length > 0) cf.tagSet = new Set(c.tagIds);
             if (c.peopleIds && c.peopleIds.length > 0) cf.peopleSet = new Set(c.peopleIds);
             if (c.waitingOnly === true) cf.waitingOnly = true;
@@ -2477,7 +2793,7 @@ function resetViewConfigWithConfirm(btn, actionFn, confirmText) {
         btn.dataset.origHtml = btn.innerHTML;
         btn.dataset.origClass = btn.className;
         btn.innerHTML = '<i class="fas fa-exclamation-triangle mr-1"></i>' + (confirmText || '确认恢复默认配置？');
-        btn.className = 'w-full px-3 py-2 rounded-lg bg-red-500 text-white hover:bg-red-600 transition text-sm';
+        btn.className = 'w-full px-3 py-2 rounded-lg tone-solid-red transition text-sm';
         clearTimeout(_resetConfirmTimers.get(btn));
         _resetConfirmTimers.set(btn, setTimeout(() => _restoreResetConfirmBtn(btn), 3000));
         return;

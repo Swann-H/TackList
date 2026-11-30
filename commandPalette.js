@@ -57,7 +57,7 @@ function openCommandPalette() {
     palette.className = 'w-full max-w-xl bg-theme-secondary rounded-2xl shadow-2xl border border-theme relative';
     palette.style.animation = 'fadeIn 0.15s ease-out';
     palette.innerHTML = `
-        <div id="command-palette-candidates" class="hidden absolute bottom-full inset-x-0 mb-2 bg-theme-secondary rounded-xl shadow-2xl border border-theme"></div>
+        <div id="command-palette-candidates" class="hidden absolute bottom-full inset-x-0 mb-2 bg-theme-secondary rounded-xl border border-theme"></div>
         <div class="flex items-center gap-3 px-5 py-4 border-b border-theme">
             <i class="fas fa-terminal text-theme-secondary"></i>
             <input id="command-palette-input" type="text"
@@ -79,7 +79,7 @@ function openCommandPalette() {
             </div>
             <div class="ml-auto min-w-0 flex flex-col items-end gap-1 text-right">
                 <span id="cmd-hint-default"><span class="flex flex-col items-end gap-1">
-                    <span>~清单 · #标签 · !优先级 · |详情</span>
+                    <span>~清单 · #标签 · @联系人 · !优先级 · |详情</span>
                     <span>${_cmdHintChip('select', '/select 批量管理')} · ${_cmdHintChip('s', '/s 搜索')} · ${_cmdHintChip('*', '* 从任务模板添加任务')}</span>
                 </span></span>
                 <span id="cmd-hint-search" class="hidden"><span class="flex flex-col items-end gap-1">
@@ -483,14 +483,18 @@ function _isTemplateTokenAtStart(value, start) {
 // 光标所在的 ~/#/* token 视为「组字中」：光标位于触发符之后、token 内部或紧随 token 末尾
 // ⚠️ FR-09-3：触发符硬编码在这个字符类里，新增触发符必须先改这里，仅加分支不生效
 function findCommandPaletteCandidateToken(value, cursor) {
-    const re = /([~#*])([^\s|]*)/g;
+    const re = /([~#*@])([^\s|]*)/g;
     let m;
     while ((m = re.exec(value)) !== null) {
         const start = m.index;
         const end = start + m[0].length;
         if (m[1] === '*' && !_isTemplateTokenAtStart(value, start)) continue;
+        // @ 前仅排除英文/数字（邮箱 a@b.com、URL 等）；中文正文或标点后紧跟 @ 也允许弹候选，
+        // 选中时由 applyCommandPaletteCandidate 自动补前导空格，满足全局提及语法（@ 前须为空白）
+        if (m[1] === '@' && start > 0 && /[A-Za-z0-9._%+-]/.test(value[start - 1])) continue;
         if (cursor > start && cursor <= end) {
-            const type = m[1] === '~' ? 'list' : (m[1] === '#' ? 'tag' : 'template');
+            const type = m[1] === '~' ? 'list'
+                : (m[1] === '#' ? 'tag' : (m[1] === '@' ? 'person' : 'template'));
             return { type: type, prefix: m[1], start, end, query: m[2] };
         }
     }
@@ -511,6 +515,44 @@ function getCommandPaletteTemplateList(query) {
 
 // 构建候选面板的候选项：过滤（前缀匹配优先于包含匹配）+ 标记已在输入中生效的完整 token（实心）
 function buildCommandPaletteItems(type, query, value) {
+    // 联系人候选：匹配口径与详情面板 @ 候选一致（正名/别名包含匹配 + 拼音首字母匹配），
+    // 最近使用优先，最多 8 条；前缀无精确匹配时末尾追加「创建联系人」条目。
+    if (type === 'person') {
+        const q = normalizePersonName(query);
+        const ql = String(query || '').trim().toLowerCase();
+        const matched = (settings.people || []).filter(function (p) {
+            if (p.archived) return false;
+            if (!q) return true;
+            return getPersonAllNames(p).some(function (n) {
+                return normalizePersonName(n).indexOf(q) !== -1
+                    || getPinyinInitialsForName(n).indexOf(ql) !== -1;
+            });
+        });
+        matched.sort(function (a, b) {
+            return (b.lastUsedAt || 0) - (a.lastUsedAt || 0)
+                || comparePersonNamesByPinyin(a.name, b.name);
+        });
+        const items = matched.slice(0, 8).map(function (p) {
+            return { name: p.name, color: getPersonColor(p), personId: p.id, person: p };
+        });
+        // 输入已是任何联系人（含归档）的正名/别名/全拼时不再提供「创建」，避免拆出新成员
+        const exact = q && (settings.people || []).some(function (p) {
+            return getPersonAllNames(p).some(function (n) { return normalizePersonName(n) === q; });
+        });
+        if (String(query || '').trim() && !exact) {
+            items.push({ name: String(query).trim(), color: '#6b7280', create: true });
+        }
+        // 「已生效」标记：输入正文中已存在指向该联系人的 @提及（含别名/全拼写法）
+        const mentions = (value.indexOf('@') !== -1 && typeof parsePeopleMentions === 'function')
+            ? parsePeopleMentions(value) : [];
+        items.forEach(function (it) {
+            if (it.create) { it.selected = false; it.isCurrent = false; return; }
+            it.selected = mentions.some(function (m) { return m.id === it.personId; });
+            it.isCurrent = normalizePersonName(query) === normalizePersonName(it.name);
+        });
+        return items;
+    }
+
     let items;
     if (type === 'template') {
         // FR-09：`*` 模板候选（无查询时最近使用优先）
@@ -587,14 +629,40 @@ function updateCommandPaletteCandidates() {
     renderCommandPaletteCandidates();
 }
 
+// 候选胶囊区高度自适应：浮层悬浮在命令面板上方，按面板顶部实际可用空间决定最多显示几行。
+// 固定 max-h-24（约 3 行）在大屏上浪费空间，在小屏上又只能靠内部滚动；改为按可用高度取值。
+// 移动端候选面板改贴屏幕顶端（高度由 CSS 接管），此处不插手。
+function _syncCommandPaletteCandidatesHeight() {
+    const box = document.getElementById('command-palette-candidates');
+    const palette = document.getElementById('command-palette');
+    const header = document.getElementById('command-palette-candidate-header');
+    const pills = document.getElementById('command-palette-candidate-pills');
+    if (!box || !palette || !pills || box.classList.contains('hidden')) return;
+    if (window.matchMedia && window.matchMedia('(max-width: 768px)').matches) {
+        pills.style.maxHeight = ''; // 移动端交给 #command-palette-candidates 的 CSS 高度
+        return;
+    }
+    const headerH = header ? header.offsetHeight : 30;
+    // mb-2（8px）+ 顶部安全边距（8px）；下限保持原 3 行，上限约 5 行
+    const avail = palette.getBoundingClientRect().top - 8 - headerH - 8;
+    const maxH = Math.max(96, Math.min(168, avail));
+    pills.style.maxHeight = maxH + 'px';
+}
+
+window.addEventListener('resize', function () {
+    if (_cpCandidates) _syncCommandPaletteCandidatesHeight();
+});
+
 function renderCommandPaletteCandidates() {
     const box = document.getElementById('command-palette-candidates');
     const c = _cpCandidates;
     if (!box || !c) return;
 
     const kbd = 'px-1 py-0.5 bg-theme-tertiary text-theme-muted rounded text-[10px] border border-theme';
-    const label = c.type === 'list' ? '清单' : (c.type === 'template' ? '模板' : '标签');
-    const icon = c.type === 'list' ? 'fa-list-ul' : (c.type === 'template' ? 'fa-layer-group' : 'fa-tags');
+    const label = c.type === 'list' ? '清单'
+        : (c.type === 'template' ? '模板' : (c.type === 'person' ? '联系人' : '标签'));
+    const icon = c.type === 'list' ? 'fa-list-ul'
+        : (c.type === 'template' ? 'fa-layer-group' : (c.type === 'person' ? 'fa-user-group' : 'fa-tags'));
     const hint = `<span class="ml-auto flex items-center gap-3 whitespace-nowrap">
             <span class="flex items-center gap-1"><kbd class="${kbd}">↑↓</kbd>切换</span>
             <span class="flex items-center gap-1"><kbd class="${kbd}">Tab</kbd>${c.type === 'template' ? '按模板创建任务' : '设置任务' + label}</span>
@@ -616,17 +684,31 @@ function renderCommandPaletteCandidates() {
         const cls = it.selected ? 'detail-tag-pill-selected' : 'detail-tag-pill';
         const active = i === c.activeIndex ? ' cmd-pal-candidate-active' : '';
         const color = it.color || '#6b7280';
+        const style = `--tag-color:${color};${getTagSolidStyle(color)}`;
+        // 联系人胶囊：头像 + 姓名；「创建」条目用加号图标，占位色为中性灰
+        if (c.type === 'person') {
+            if (it.create) {
+                return `<button type="button" class="${cls}${active} cmd-pal-candidate" data-idx="${i}"
+                        style="${style};gap:4px" title="${escapeHtml(it.name)}"><i class="fas fa-plus text-[9px]"></i>创建「${escapeHtml(it.name)}」</button>`;
+            }
+            const avatar = (typeof renderPersonAvatarHtml === 'function' && it.person)
+                ? renderPersonAvatarHtml(it.person, 'w-4 h-4', 'text-[9px]')
+                : '';
+            return `<button type="button" class="${cls}${active} cmd-pal-candidate" data-idx="${i}"
+                    style="${style};gap:4px" title="@${escapeHtml(it.name)}">${avatar}${escapeHtml(it.name)}</button>`;
+        }
         return `<button type="button" class="${cls}${active} cmd-pal-candidate" data-idx="${i}"
-                style="--tag-color:${color};${getTagSolidStyle(color)}" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</button>`;
+                style="${style}" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</button>`;
     }).join('');
 
     box.innerHTML = `
-        <div class="px-4 pt-2 pb-1.5 text-[11px] text-theme-secondary flex items-center gap-2">
+        <div id="command-palette-candidate-header" class="px-4 pt-2 pb-1.5 text-[11px] text-theme-secondary flex items-center gap-2">
             <i class="fas ${icon}"></i>${label}
             ${hint}
         </div>
-        <div class="px-4 pb-2.5 flex flex-wrap gap-2 max-h-24 overflow-y-auto">${pills}</div>`;
+        <div id="command-palette-candidate-pills" class="px-4 pb-2.5 flex flex-wrap gap-2 max-h-24 overflow-y-auto scrollbar-visible">${pills}</div>`;
     box.classList.remove('hidden');
+    _syncCommandPaletteCandidatesHeight();
 
     box.querySelectorAll('.cmd-pal-candidate').forEach(btn => {
         btn.addEventListener('mousedown', (e) => {
@@ -653,6 +735,47 @@ function applyCommandPaletteCandidate(idx) {
         }
         return;
     }
+    // 联系人候选：插入 `@姓名 `；已生效的胶囊再点一次 = 移除该提及。
+    // 确认后保持候选面板展开，可继续连选多个联系人（同标签多选）。
+    if (c.type === 'person') {
+        let person = it.person || null;
+        if (it.create) {
+            person = (typeof createPersonRecord === 'function') ? createPersonRecord(it.name) : null;
+            if (!person) {
+                showToast('已存在同名联系人：' + it.name, 'warning');
+                return;
+            }
+            showToast('已创建联系人：' + person.name, 'success');
+        }
+        if (!person) return;
+        const pv = input.value;
+        if (!it.create && it.selected && !it.isCurrent && typeof parsePeopleMentions === 'function') {
+            // 已生效的提及：按解析口径定位（含别名/全拼写法），连同尾随空格一并移除
+            const m = parsePeopleMentions(pv).find(function (x) { return x.id === person.id; });
+            if (m) {
+                const removeEnd = m.end + (pv.charAt(m.end) === ' ' ? 1 : 0);
+                input.value = pv.slice(0, m.start) + pv.slice(removeEnd);
+                const pos = Math.min(m.start, input.value.length);
+                input.setSelectionRange(pos, pos);
+            }
+            _cpDelToken = null;
+        } else {
+            person.lastUsedAt = Date.now();
+            // 全局提及语法要求 @ 前为行首/空白：用户在「文本@」这类紧贴写法下选中联系人时，
+            // 自动补一个前导空格（不改变已合规的「文本 @」写法）
+            const lead = (c.start > 0 && !/\s/.test(pv.charAt(c.start - 1))) ? ' ' : '';
+            const insert = '@' + person.name + ' ';
+            input.value = pv.slice(0, c.start) + lead + insert + pv.slice(c.end);
+            const pos = c.start + lead.length + insert.length;
+            input.setSelectionRange(pos, pos);
+        }
+        input.focus();
+        if (typeof saveData === 'function') saveData();
+        keepCandidatePanelOpen('person', person.name);
+        renderCommandPalettePreview();
+        return;
+    }
+
     const v = input.value;
 
     if (it.selected && !it.isCurrent) {
@@ -689,29 +812,29 @@ function applyCommandPaletteCandidate(idx) {
         // 整删不在此时武装：退格时由 Backspace 处理器按识别块动态武装
     }
     input.focus();
-    // 标签多选：确认/移除后候选面板保持展开（虚拟空 token），可继续 ↑↓ Tab 连选，
-    // 高亮停留在刚操作的标签上（接续连选）；清单为单选，走常规刷新收起
-    if (c.type === 'tag') keepTagPanelOpen(it.name);
+    // 标签/联系人多选：确认/移除后候选面板保持展开（虚拟空 token），可继续 ↑↓ Tab 连选，
+    // 高亮停留在刚操作项上（接续连选）；清单为单选，走常规刷新收起
+    if (c.type === 'tag' || c.type === 'person') keepCandidatePanelOpen(c.type, it.name);
     else updateCommandPaletteCandidates();
     renderCommandPalettePreview();
 }
 
-// 标签多选连选：以光标为锚点保持一个「虚拟空 token」候选面板，不向输入框写入任何字符，
-// 可继续用 ↑↓ Tab 选择其他标签（再按 Tab 于已选标签 = 移除）；输入任意字符或移动光标即退出。
-// focusName：刚确认/移除的标签名，高亮停留在其上（接续连选，避免每次都从第一个重新开始）
-function keepTagPanelOpen(focusName) {
+// 标签/联系人多选连选：以光标为锚点保持一个「虚拟空 token」候选面板，不向输入框写入任何字符，
+// 可继续用 ↑↓ Tab 选择其它项（再按 Tab 于已选项 = 移除）；输入任意字符或移动光标即退出。
+// focusName：刚确认/移除项的名称，高亮停留在其上（接续连选，避免每次都从第一个重新开始）
+function keepCandidatePanelOpen(type, focusName) {
     const input = document.getElementById('command-palette-input');
     if (!input) return;
     const cursor = input.selectionStart;
-    // 光标仍落在真实 ~/# token 内（确认后紧邻下一个组字 token 等）：走常规刷新
+    // 光标仍落在真实 ~/#/@ token 内（确认后紧邻下一个组字 token 等）：走常规刷新
     if (findCommandPaletteCandidateToken(input.value, cursor)) {
         updateCommandPaletteCandidates();
         return;
     }
-    const items = buildCommandPaletteItems('tag', '', input.value);
+    const items = buildCommandPaletteItems(type, '', input.value);
     const focusIdx = focusName ? items.findIndex(x => x.name === focusName) : -1;
     _cpCandidates = {
-        type: 'tag', prefix: '#', start: cursor, end: cursor, query: '',
+        type: type, prefix: type === 'tag' ? '#' : '@', start: cursor, end: cursor, query: '',
         items,
         activeIndex: focusIdx >= 0 ? focusIdx : 0,
         virtual: true
@@ -721,8 +844,8 @@ function keepTagPanelOpen(focusName) {
 
 // ==================== 识别块扫描（双退格整删用）====================
 
-// 将输入中「已识别信息」定位为区间：!优先级 / ~清单 / #标签 / 日期时间与重复文字。
-// 与 parseNLPInput 的识别口径一致：先提取 ! 与 ~/# token，再对剩余文本跑 NLP 日期解析。
+// 将输入中「已识别信息」定位为区间：!优先级 / ~清单 / #标签 / @联系人 / 日期时间与重复文字。
+// 与 parseNLPInput 的识别口径一致：先提取 ! 与 ~/#/@ token，再对剩余文本跑 NLP 日期解析。
 // 掩码副本与原串等长（已识别的字符置 \u0000，不被 \s 与任何日期模式匹配），保证区间位置与原始输入一一对应
 function findCommandPaletteChunks(value) {
     const intervals = [];
@@ -735,9 +858,11 @@ function findCommandPaletteChunks(value) {
     let m = /!!!|!!|!/.exec(value); // ! 优先级（提取顺序与 parseNLPInput 一致）
     if (m) take(m.index, m.index + m[0].length);
 
-    const tokenRe = /([~#*])([^\s|!]+)/g; // ~清单 / #标签 / *模板（! 已被优先级提取，不并入 token 名）
+    const tokenRe = /([~#*@])([^\s|!]+)/g; // ~清单 / #标签 / *模板 / @联系人（! 已被优先级提取，不并入 token 名）
     while ((m = tokenRe.exec(value)) !== null) {
         if (m[1] === '*' && !_isTemplateTokenAtStart(value, m.index)) continue;
+        // @ 前必须是行首或空白：邮箱等场景不当作可整删的提及块
+        if (m[1] === '@' && m.index > 0 && !/\s/.test(value[m.index - 1])) continue;
         // `~` 夹在两个日期之间时是区间分隔符，不是清单前缀
         if (m[1] === '~' && nlpIsDateRangeTilde(value, m.index)) continue;
         take(m.index, m.index + m[0].length);
@@ -1547,6 +1672,24 @@ function parseNLPInput(input) {
     //     凌晨时段用户口中的"明天"可能是其感知里的"当天"，故提示核对任务时间是否符合预期。
     const _curHour = new Date().getHours();
     lateNightWarning = !!(startTime && dayOffset >= 1 && _curHour >= 0 && _curHour < 6);
+
+    // 3.7 @提及迁移：命令面板输入的是任务标题，而提及正文事实在详情（text 模式为 notes）。
+    //     把标题中命中联系人的 @名字 移入 notes，标题保持干净；创建后由
+    //     recomputeTaskPeopleIds 按正文重算 peopleIds，任务自动关联该联系人。
+    if (titleText.indexOf('@') !== -1 && typeof parsePeopleMentions === 'function') {
+        const mentions = parsePeopleMentions(titleText);
+        if (mentions.length) {
+            let moved = [];
+            // 从后往前删除，保证前面的偏移不受影响
+            for (let i = mentions.length - 1; i >= 0; i--) {
+                const m = mentions[i];
+                const end = m.end + (titleText.charAt(m.end) === ' ' ? 1 : 0);
+                titleText = titleText.slice(0, m.start) + titleText.slice(end);
+                moved.unshift('@' + m.name);
+            }
+            notes = (moved.join(' ') + (notes ? ' ' + notes : '')).trim();
+        }
+    }
 
     // 4. 清理标题：去除多余空格和已解析的标识
     titleText = titleText.replace(/\s+/g, ' ').trim();

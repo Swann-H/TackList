@@ -701,7 +701,7 @@ function _openBatchPopover(title, bodyHtml, kind) {
         '<div id="batch-popover-card" class="bg-theme-secondary border border-theme rounded-xl shadow-theme w-[min(92vw,380px)] flex flex-col" onclick="event.stopPropagation(); _batchPopoverInsideClick(event)">' +
             '<div class="flex items-center justify-between px-4 py-3 border-b border-theme">' +
                 '<h3 class="text-sm font-semibold text-theme-primary">' + escapeHtml(title) + '</h3>' +
-                '<button type="button" onclick="_closeBatchPopover()" class="w-7 h-7 rounded-lg text-theme-muted hover:bg-theme-tertiary hover:text-theme-primary transition"><i class="fas fa-xmark"></i></button>' +
+                '<button type="button" onclick="_closeBatchPopover()" class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-theme-primary transition"><i class="fas fa-xmark"></i></button>' +
             '</div>' +
             '<div class="p-4 batch-popover-body">' + bodyHtml + '</div>' +
         '</div>';

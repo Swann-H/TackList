@@ -5,8 +5,11 @@ server.pid
 server.port
 .data.lock
 launch.lock
+.update-pending.json
 # Background carousel state (server-managed: user config + rotation progress)
 bg_carousel.json
+# Background image proxy cache (runtime)
+bg_api_cache/
 
 # User data
 data.json
@@ -55,6 +58,8 @@ COPY_*.md
 
 # Temp artifacts
 tmp/
+.trae-html-share-packages/
+data.json.bak-*
 
 # Reference/backup app copy
 TackList-reference/

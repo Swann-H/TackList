@@ -34,10 +34,10 @@ function updateWebdavResetState() {
     });
     const enabled = _webdavConfigured || _webdavHasPassword || hasInput;
     btn.disabled = !enabled;
-    btn.className = 'flex items-center justify-center w-8 h-8 rounded-lg border transition ' +
+    btn.className = 'flex items-center justify-center w-8 h-8 transition ' +
         (enabled
-            ? 'tone-outline-red'
-            : 'border-theme text-theme-muted opacity-40 cursor-not-allowed');
+            ? 'text-theme-muted hover:text-red-500'
+            : 'text-theme-muted opacity-40 cursor-not-allowed');
 }
 
 // 云端状态 → 色条颜色 + 文字徽标
@@ -142,13 +142,13 @@ function renderWebdavSyncPanel() {
     const cardStyle = ' style="border-left-color: var(--accent-color, #3b82f6);"';
     const labelClass = 'w-16 text-theme-muted flex-shrink-0';
     const inputClass = 'flex-1 min-w-0 px-2 py-1.5 border border-theme rounded-lg bg-theme-primary text-theme-primary text-xs focus:outline-none focus:border-accent';
-    const iconBtn = 'flex items-center justify-center w-8 h-8 rounded-lg border transition';
-    const testBtn = iconBtn + ' border-accent text-accent hover:bg-accent hover:text-white';
-    const refreshBtn = iconBtn + ' border-accent text-accent hover:bg-accent hover:text-white';
-    const actionBtn = iconBtn + ' border-cyan-500 text-cyan-500 hover:bg-cyan-500 hover:text-white';
+    const iconBtn = 'flex items-center justify-center w-8 h-8 transition';
+    const testBtn = iconBtn + ' text-theme-muted hover:text-theme-primary';
+    const refreshBtn = iconBtn + ' text-theme-muted hover:text-theme-primary';
+    const actionBtn = iconBtn + ' text-theme-muted hover:text-theme-primary';
     const actionTextBtn = 'flex items-center justify-center gap-1 px-3 h-8 rounded-lg border border-cyan-500 text-cyan-500 hover:bg-cyan-500 hover:text-white transition text-xs font-medium whitespace-nowrap';
-    const saveBtn = 'flex items-center justify-center w-8 h-8 rounded-lg border border-green-500 text-green-500 hover:bg-green-500 hover:text-white transition';
-    const resetBtn = 'flex items-center justify-center w-8 h-8 rounded-lg border transition border-theme text-theme-muted opacity-40 cursor-not-allowed';
+    const saveBtn = 'flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition';
+    const resetBtn = 'flex items-center justify-center w-8 h-8 text-theme-muted opacity-40 cursor-not-allowed';
     const helpHidden = webdavHelpCollapsed ? 'hidden' : '';
     const helpChev = webdavHelpCollapsed ? '' : 'rotate-180';
     return '<div class="calsync-section-main flex-1 min-h-0 flex flex-col">' +

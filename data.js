@@ -1080,6 +1080,41 @@ const DEFAULT_SETTINGS = {
     // 四象限视图配置（迁移自全局的可分离项，不设默认值=未显式设置）
     quadrantConfig: {
         showDetails: true      // 显示任务详情（备注/子任务，原始终显示，现可开关）
+    },
+    // 摘要视图配置：排布 / 排序 / 显示字段 / 复制与导出偏好。
+    // 默认值与升级前行为一致（按清单排布、序号+日期+标题、按日期倒序、纯文本复制）。
+    summaryConfig: {
+        layout: 'list',            // time | list | report
+        sortBy: 'date',            // date | status | progress | completedAt | createdAt | modifiedAt | title | priority | tag | list | time
+        sortDir: 'desc',           // asc | desc
+        dateField: 'auto',         // auto | completed | start | created
+        tagLimit: 3,
+        fields: {
+            sequence: true,
+            date: true,
+            status: false,
+            priority: false,
+            progress: true,        // 进度百分比 + 迷你进度条（未完成且 progress > 0 时显示）
+            focusStats: false,     // 专注统计：标题后追加 (番茄×2 1h)
+            tags: false,
+            listName: false,
+            time: false,
+            // 任务详情描述：文本模式取备注正文；子任务模式取描述文本 + 子任务列表
+            notes: false,
+            notesMode: 'text',     // text | markdown
+            notesLines: 2,
+            waiting: false
+        },
+        // 周报排布：已完成 / 进行中（有进度）/ 下阶段计划（含未完成）
+        showNextPlan: true,        // 周报第四段「下阶段计划」
+        // 按清单排布：清单内再按完成状态分组
+        listStatusGroup: false,
+        // 按时间排布：按完成状态分组 | 按天分组
+        timeGroupBy: 'status',     // status | day
+        copyFormat: 'text',        // text | markdown
+        exportPrefs: {
+            includeStats: true
+        }
     }
 };
 
@@ -1714,14 +1749,45 @@ function _applyAutoTheme(theme) {
     saveData();
 }
 
-// 当前轮播图片的稳定身份（目录 + 文件名）；非轮播 / 无当前图时返回空串。
+// 当前轮播图片的稳定身份（目录 + 文件名 / API 缓存 + 文件名）；非轮播 / 无当前图时返回空串。
 // 换图后 key 随之变化，使手动覆盖天然只作用于「那一张图」。
 function _currentBgImageKey() {
     if (!bgCarouselState || !bgCarouselState.enabled) return '';
     const file = bgCarouselState.currentFile;
     if (!file) return '';
+    if (_bgIsApiUrl(bgCarouselState.directory)) return 'api/' + file;
     const dir = String(bgCarouselState.directory || '').replace(/[\\/]+$/, '');
     return dir ? (dir + '/' + file) : file;
+}
+
+// 轮播输入是本地目录还是在线 API：仅按 http(s):// 前缀识别（与 server.py 口径一致）
+function _bgIsApiUrl(value) {
+    const v = String(value || '').trim().toLowerCase();
+    return v.indexOf('http://') === 0 || v.indexOf('https://') === 0;
+}
+
+// 轮播错误码 → 用户可读文案（设置面板空态提示与 Toast 共用）
+function _bgCarouselErrorText(code) {
+    switch (code) {
+        case 'empty_directory':
+            return '目录下没有有效图片（支持 JPG / PNG / GIF / WebP）';
+        case 'no_directory':
+            return '请输入图片目录或在线 API 地址';
+        case 'api_url_invalid':
+            return '在线 API 地址无效，请检查';
+        case 'api_fetch_failed':
+            return '在线图片获取失败，将自动重试';
+        case 'api_invalid_image':
+            return '在线 API 返回的内容不是有效图片';
+        case 'api_too_large':
+            return '在线图片超过 20MB 大小限制';
+        case 'api_json_invalid':
+            return '在线 API 返回的 JSON 无法解析';
+        case 'api_json_not_found':
+            return '未能从 JSON 中解析出图片地址';
+        default:
+            return '目录为空或目录中没有有效图片（支持 JPG / PNG / GIF / WebP）';
+    }
 }
 
 // 手动切换主题时登记到当前图片（幂等）：
@@ -1949,8 +2015,8 @@ function clearBgImage() {
     // 第一次点击：进入确认状态
     _bgImageDeleteConfirming = true;
     if (btn) {
-        btn.classList.add('bg-red-500', 'border-red-500', 'text-white');
-        btn.classList.remove('bg-theme-tertiary', 'text-theme-secondary', 'hover:bg-red-50', 'hover:text-red-500');
+        btn.classList.add('text-red-500');
+        btn.classList.remove('text-theme-muted', 'hover:text-red-500');
         btn.title = '再次点击确认删除';
     }
     if (_bgImageDeleteTimer) clearTimeout(_bgImageDeleteTimer);
@@ -1963,8 +2029,8 @@ function clearBgImage() {
 // 单张背景图 / 轮播背景图两个「删除」按钮的二次确认复位（样式完全相同，故共用一份）
 function _resetBgDeleteBtn(btn) {
     if (!btn) return;
-    btn.classList.remove('bg-red-500', 'border-red-500', 'text-white');
-    btn.classList.add('bg-theme-tertiary', 'text-theme-secondary', 'hover:bg-red-50', 'hover:text-red-500');
+    btn.classList.remove('text-red-500');
+    btn.classList.add('text-theme-muted', 'hover:text-red-500');
     btn.title = '删除背景图片';
 }
 
@@ -2035,8 +2101,8 @@ function clearBgCarousel() {
     // 第一次点击：进入确认状态
     _bgCarouselDeleteConfirming = true;
     if (btn) {
-        btn.classList.add('bg-red-500', 'border-red-500', 'text-white');
-        btn.classList.remove('bg-theme-tertiary', 'text-theme-secondary', 'hover:bg-red-50', 'hover:text-red-500');
+        btn.classList.add('text-red-500');
+        btn.classList.remove('text-theme-muted', 'hover:text-red-500');
         btn.title = '再次点击确认删除';
     }
     if (_bgCarouselDeleteTimer) clearTimeout(_bgCarouselDeleteTimer);
@@ -2110,16 +2176,19 @@ function _applyBgCarouselState(state) {
     const key = (state.enabled ? '1' : '0') + ':' + state.switchId;
     const changed = key !== _bgCarouselAppliedKey;
     bgCarouselState = state;
+    // 错误提示与图片切换解耦：在线 API 拉取失败时 switchId 不变，但 errorId 会递增
+    if ((state.errorId || 0) > _bgCarouselToastedErrorId) {
+        _bgCarouselToastedErrorId = state.errorId;
+        // 错误提示去重（PRD 6）：仅「目录已配置但无有效图片」(empty_directory) 与在线 API
+        // 拉取错误 Toast；no_directory（尚未配置目录）属配置中状态，由设置面板空态提示引导
+        if (state.error === 'empty_directory') {
+            showToast('无法自动轮播：目录下没有有效图片', 'error', 'long');
+        } else if (state.error && state.error.indexOf('api_') === 0) {
+            showToast('无法获取在线图片：' + _bgCarouselErrorText(state.error), 'error', 'long');
+        }
+    }
     if (changed) {
         _bgCarouselAppliedKey = key;
-        // 错误提示去重（PRD 6）：仅「目录已配置但无有效图片」(empty_directory) 时 Toast；
-        // no_directory（尚未配置目录）属配置中状态，由设置面板空目录提示引导，不在首次启用时打扰
-        if ((state.errorId || 0) > _bgCarouselToastedErrorId) {
-            _bgCarouselToastedErrorId = state.errorId;
-            if (state.error === 'empty_directory') {
-                showToast('无法自动轮播：目录下没有有效图片', 'error', 'long');
-            }
-        }
         if (state.enabled && state.currentFile) {
             _bgCarouselSwapImage();
         } else {
@@ -2205,6 +2274,9 @@ function bgCarouselNext() {
     fetch('/api/bg-carousel/next', { method: 'POST' }).then(r => r.json()).then(state => {
         if (state && state.success) {
             _applyBgCarouselState(state);
+            if (state.source === 'api' && state.apiFetching) {
+                showToast('正在获取在线图片…', 'info', 'short');
+            }
         } else if (state && state.reason === 'not_enabled') {
             showToast('请先切换到「轮换图片」模式', 'warning');
         }
@@ -2223,6 +2295,9 @@ function bgCarouselUpdateConfig(config, onError) {
         if (!state || state.success === false) {
             if (state && state.reason === 'directory_not_found') {
                 showToast('目录不存在，请检查路径', 'error');
+            }
+            if (state && state.reason === 'api_url_invalid') {
+                showToast('在线 API 地址无效，请检查', 'error');
             }
             if (typeof onError === 'function') onError(state);
             if (state) _applyBgCarouselState(state);

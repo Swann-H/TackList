@@ -23,15 +23,38 @@ for %%c in (python python3 py) do (
     )
 )
 
-if not defined BEST_CMD (
-    echo [ERROR] Python 3.8+ not found. Please install Python 3.8+
-    echo Download: https://www.python.org/downloads/
-    echo Check "Add Python to PATH" during installation
-    echo.
+if defined BEST_CMD goto python_ok
+
+echo [ERROR] Python 3.8+ not found automatically. Please install Python 3.8+
+echo Download: https://www.python.org/downloads/
+echo Check "Add Python to PATH" during installation
+echo.
+echo Or specify your existing Python installation manually below.
+
+:: Manual input: user-provided path/command is validated by actually running
+:: it (rejects wrong versions, typo paths and stub aliases), looping until a
+:: working Python 3.8+ is confirmed or the user cancels.
+:ask_python
+set "USER_PY="
+set /p "USER_PY=Python path/command (e.g. C:\Python39\python.exe or py -3.9), press Enter to cancel: "
+if not defined USER_PY (
+    echo Cancelled.
     pause
     exit /b 1
 )
+!USER_PY! -c "import sys; v=sys.version_info; print(v[0]*100+v[1]) if v>=(3,8) else sys.exit(1)" > "%TEMP%\tacklist_pyver.tmp" 2>nul
+if errorlevel 1 (
+    echo [ERROR] "!USER_PY!" is not a working Python 3.8+. Please try again.
+    echo Tip: if the path contains spaces, wrap it in double quotes.
+    echo.
+    goto ask_python
+)
+set "BEST_CMD=!USER_PY!"
+set "BEST_VER=308"
+for /f "usebackq delims=" %%v in ("%TEMP%\tacklist_pyver.tmp") do set "BEST_VER=%%v"
+del /q "%TEMP%\tacklist_pyver.tmp" >nul 2>&1
 
+:python_ok
 set /a MAJOR=!BEST_VER!/100
 set /a MINOR=!BEST_VER!%%100
 echo [1/3] Checking Python... OK (!BEST_CMD!, !MAJOR!.!MINOR!)

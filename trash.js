@@ -120,8 +120,9 @@ function _ensureTrashCss() {
     border-radius: 9999px; border: 2px solid; background: transparent;
     display: flex; align-items: center; justify-content: center;
     font-size: 15px; cursor: pointer;
-    transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease, transform .1s ease;
 }
+.trash-tool-btn:active { transform: scale(.95); }
 .trash-tool-btn i { margin: 0 !important; color: inherit !important; }
 .trash-tool-btn.trash-tool-restore { border-color: #22c55e; color: #22c55e; }
 .trash-tool-btn.trash-tool-restore:hover { background: rgba(34, 197, 94, 0.15); border-color: #22c55e; color: #22c55e; }
@@ -256,18 +257,18 @@ function _renderTrashList() {
             (timeDisplay ? '<span class="flex-shrink-0 text-xs ' + timeTextClass + ' whitespace-nowrap" style="min-width: 50px; text-align: right;"><i class="fas fa-clock mr-1"></i>' + timeDisplay + '</span>' : '') +
             // 右侧操作图标：还原 / 永久删除（两段式确认；悬浮仅图标变浅，确认态图标变绿/红、无闪烁动画）
             '<button onclick="event.stopPropagation(); requestRestoreTrashTask(\'' + task.id + '\')" ' +
-                'class="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center transition ' +
+                'class="flex-shrink-0 w-8 h-8 flex items-center justify-center transition ' +
                 (restoreConfirming
                     ? 'text-green-500'
-                    : 'text-theme-muted hover:opacity-40') + '" ' +
+                    : 'text-theme-muted hover:text-green-500') + '" ' +
                 'title="' + (restoreConfirming ? '再次点击确认还原' : '还原') + '">' +
                 '<i class="fas fa-trash-can-arrow-up text-sm"></i>' +
             '</button>' +
             '<button onclick="event.stopPropagation(); requestPermDeleteTrashTask(\'' + task.id + '\')" ' +
-                'class="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center transition ' +
+                'class="flex-shrink-0 w-8 h-8 flex items-center justify-center transition ' +
                 (confirming
                     ? 'text-red-500'
-                    : 'text-theme-muted hover:opacity-40') + '" ' +
+                    : 'text-theme-muted hover:text-red-500') + '" ' +
                 'title="' + (confirming ? '再次点击确认永久删除（不可恢复）' : '永久删除') + '">' +
                 '<i class="fas fa-trash text-sm"></i>' +
             '</button>' +
@@ -286,8 +287,8 @@ function renderTrashView(container) {
     // 搜索开关按钮：单击显示/隐藏搜索框（悬浮沿用按下态样式：实底填充+图标变白）
     const searchBtn = '<button onclick="toggleTrashSearch()" class="w-10 h-10 rounded-full flex items-center justify-center transition ' +
         (_trashSearchVisible
-            ? 'bg-cyan-500 text-white'
-            : 'border-2 border-cyan-500 text-cyan-500 hover:bg-cyan-500 hover:text-white') + '" ' +
+            ? 'bg-cyan-500 text-white active:bg-cyan-600 active:scale-95'
+            : 'border-2 border-cyan-500 text-cyan-500 hover:bg-cyan-500 hover:text-white active:bg-cyan-600 active:scale-95') + '" ' +
         'title="' + (_trashSearchVisible ? '隐藏搜索' : '搜索') + '">' +
         '<i class="fas fa-search"></i>' +
     '</button>';

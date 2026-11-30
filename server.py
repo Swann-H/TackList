@@ -24,6 +24,7 @@ import uuid
 import mimetypes
 import tempfile
 import zipfile
+import tarfile
 
 import urllib.parse
 import urllib.request
@@ -31,7 +32,14 @@ import urllib.error
 from http.server import HTTPServer, ThreadingHTTPServer, BaseHTTPRequestHandler
 from datetime import datetime, timezone, timedelta
 
+# 摘要导出（DOCX / XLSX）：纯标准库序列化，缺失时接口返回 500，不影响其它功能
+try:
+    import summary_export
+except Exception:
+    summary_export = None
+
 PORT = 14438
+APP_VERSION = '11.8.5'  # 发版时与 tag 同步修改；/api/version 与升级检查均以此为准
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(DIRECTORY, 'data.json')
 LOCK_FILE = os.path.join(DIRECTORY, '.data.lock')
@@ -542,8 +550,8 @@ def collect_extended_backup_fields():
     返回 dict，可直接合并进导出对象：
     - pomodoroArchive: { "YYYYMM": [entries...] }（无归档时为 {}）
     - holidayData: 节假日数据（无文件时为 {}）
-    - bgCarousel: 背景图轮播用户配置（enabled/directory/interval/intervalUnit/order，
-      不含服务端运行时进度；无配置时为 {}）
+    - bgCarousel: 背景图轮播用户配置（enabled/directory/interval/intervalUnit/order/
+      apiJsonPath，不含服务端运行时进度；无配置时为 {}）
     """
     result = {'pomodoroArchive': {}, 'holidayData': {}, 'bgCarousel': {}}
     # 归档专注历史（按月文件）
@@ -573,7 +581,7 @@ def collect_extended_backup_fields():
     # 背景图轮播配置（独立持久化于 bg_carousel.json，不在 data.json 内）
     try:
         with bg_carousel_lock:
-            for key in ('enabled', 'directory', 'interval', 'intervalUnit', 'order'):
+            for key in ('enabled', 'directory', 'interval', 'intervalUnit', 'order', 'apiJsonPath'):
                 if key in bg_carousel_state:
                     result['bgCarousel'][key] = bg_carousel_state[key]
     except Exception as e:
@@ -632,15 +640,17 @@ def restore_extended_backup_fields(data):
                     bg_carousel_state['enabled'] = bool(carousel.get('enabled'))
                 if 'interval' in carousel:
                     try:
-                        bg_carousel_state['interval'] = max(1, min(365, int(carousel.get('interval', 30))))
+                        bg_carousel_state['interval'] = max(1, min(365, int(carousel.get('interval', 1))))
                     except (TypeError, ValueError):
-                        bg_carousel_state['interval'] = 30
+                        bg_carousel_state['interval'] = 1
                 if carousel.get('intervalUnit') in BG_CAROUSEL_UNIT_SECONDS:
                     bg_carousel_state['intervalUnit'] = carousel['intervalUnit']
                 if carousel.get('order') in ('sequential', 'random'):
                     bg_carousel_state['order'] = carousel['order']
+                if 'apiJsonPath' in carousel:
+                    bg_carousel_state['apiJsonPath'] = str(carousel.get('apiJsonPath') or '').strip()
                 if bg_carousel_state.get('enabled') and bg_carousel_state.get('directory'):
-                    # 启用态导入：立即从导入目录选图并起播（运行时进度不跨机器还原）
+                    # 启用态导入：本地目录立即选图；在线 API 由后台线程拉取（不阻塞导入）
                     _bg_carousel_advance_locked()
                 else:
                     _bg_carousel_save_locked()
@@ -2175,31 +2185,53 @@ def _do_calendar_sync():
 # 文档：《背景图目录自动轮播功能 PRD 需求说明书.md》
 # 架构：服务端计时 + 客户端被动接收。配置与运行时状态持久化于独立文件 bg_carousel.json，
 # 与 data.json 完全隔离（避免客户端全量 PUT 覆盖服务端运行时状态，也避免每次换图抬高 _data_version）。
+# 在线 API 源：配置里的路径字段以 http(s):// 开头时按在线图片 API 处理（无需额外的来源开关）；
+# 服务端代理拉取并缓存到 bg_api_cache/，客户端仍从 /api/bg-carousel/image 取图（同源、可取色）。
 BG_CAROUSEL_FILE = os.path.join(DIRECTORY, 'bg_carousel.json')
+BG_API_CACHE_DIR = os.path.join(DIRECTORY, 'bg_api_cache')
 BG_CAROUSEL_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.gif', '.webp')
 BG_CAROUSEL_UNIT_SECONDS = {'minutes': 60, 'hours': 3600, 'days': 86400}
 BG_CAROUSEL_MIME = {
     '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
     '.gif': 'image/gif', '.webp': 'image/webp',
 }
+# 在线 API 拉取参数：超时/大小上限与失败重试策略
+BG_API_TIMEOUT = 15
+BG_API_MAX_BYTES = 20 * 1024 * 1024
+BG_API_RETRY_SECONDS = 15 * 60
+BG_API_MAX_RETRIES = 3
+BG_API_KEEP_CACHE_FILES = 10
+# 常见 JSON 图片字段候选（按优先级依次尝试）；路径语法支持 a.b[0].c
+BG_API_JSON_CANDIDATES = (
+    'url', 'image', 'img', 'src', 'imageUrl', 'image_url',
+    'data.url', 'data.image', 'data.img', 'data.src',
+    'images[0].url', 'images[0].urlbase', 'images[0].image',
+    'response.url', 'result.url', 'results[0].url',
+)
 
 # 轮播状态表：config 为用户配置（前端 POST 修改），runtime 为服务端维护的运行时进度
 # 默认值单列成常量：设置「重置数据」时以它整体还原（config + runtime 全部归零）
 _BG_CAROUSEL_DEFAULTS = {
     # ---- config ----
     'enabled': False,          # 轮播模式总开关（false=单张图片模式）
-    'directory': '',           # 壁纸目录绝对路径
-    'interval': 30,            # 轮播间隔数值
-    'intervalUnit': 'minutes', # minutes | hours | days
+    'directory': '',           # 本地壁纸目录绝对路径，或在线图片 API 地址（http/https）
+    'interval': 1,             # 轮播间隔数值（默认每天）
+    'intervalUnit': 'days',    # minutes | hours | days
     'order': 'sequential',     # sequential 顺序循环 | random 随机抽取
+    'apiJsonPath': '',         # 在线 API 返回 JSON 时可选字段路径（如 images[0].url）
     # ---- runtime ----
     'currentIndex': 0,          # 当前图片在扫描列表中的索引（顺序模式）
-    'currentFile': '',          # 当前图片绝对路径
+    'currentFile': '',          # 当前图片绝对路径（在线 API 为缓存文件路径）
     'nextSwitchAt': 0.0,       # 下次切换时间戳（epoch 秒）；重启后据此恢复节奏
     'switchId': 0,             # 切换计数器：客户端据此判断是否需要换图
-    'imageCount': 0,           # 最近一次扫描的有效图片数
-    'error': '',                # '' | no_directory | empty_directory
+    'imageCount': 0,           # 最近一次扫描/拉取的有效图片数
+    'error': '',                # '' | no_directory | empty_directory | api_*
     'errorId': 0,              # 错误流水号：客户端据此去重 Toast
+    'apiFetching': False,      # 在线 API 拉取中（仅运行时，启动时强制复位）
+    'apiRequestId': '',        # 拉取请求标识（uuid）：丢弃过期结果
+    'apiRetryCount': 0,        # 当前连续失败次数（成功后清零）
+    'apiLastAttemptAt': 0.0,   # 上次拉取尝试时间戳
+    'sourceKey': '',           # 当前图归属：'directory' 或 'api:<原始地址>'（避免切换来源后误复用旧图）
 }
 bg_carousel_state = dict(_BG_CAROUSEL_DEFAULTS)
 bg_carousel_lock = threading.Lock()
@@ -2209,10 +2241,12 @@ def _bg_carousel_reset_locked():
     """恢复出厂状态（调用方需已持有 bg_carousel_lock）。
 
     「重置数据」专用：config 与 runtime 一并归零——只清 config 会残留
-    currentFile/nextSwitchAt 等运行时进度，重新启用轮播时状态卡会先闪现旧图。"""
+    currentFile/nextSwitchAt 等运行时进度，重新启用轮播时状态卡会先闪现旧图。
+    在线 API 的缓存图也一并清理，避免磁盘残留与重置后误用。"""
     bg_carousel_state.clear()
     bg_carousel_state.update(_BG_CAROUSEL_DEFAULTS)
     _bg_carousel_save_locked()
+    _bg_api_cache_clear()
 
 
 def _bg_carousel_load():
@@ -2229,6 +2263,9 @@ def _bg_carousel_load():
             bg_carousel_state = merged
     except Exception as e:
         print("Error loading bg_carousel.json: %s" % str(e))
+    # 拉取线程不跨进程存在：启动时强制复位，避免上次异常退出残留「获取中」
+    bg_carousel_state['apiFetching'] = False
+    bg_carousel_state['apiRequestId'] = ''
 
 
 def _bg_carousel_save_locked():
@@ -2241,13 +2278,329 @@ def _bg_carousel_save_locked():
 
 
 def _bg_carousel_interval_seconds_locked():
-    unit = bg_carousel_state.get('intervalUnit', 'minutes')
-    mult = BG_CAROUSEL_UNIT_SECONDS.get(unit, 60)
+    unit = bg_carousel_state.get('intervalUnit', 'days')
+    mult = BG_CAROUSEL_UNIT_SECONDS.get(unit, 86400)
     try:
-        val = int(bg_carousel_state.get('interval', 30))
+        val = int(bg_carousel_state.get('interval', 1))
     except (TypeError, ValueError):
-        val = 30
+        val = 1
     return max(1, val) * mult
+
+
+# ==================== 在线图片 API（与本地目录共用同一输入框） ====================
+def _bg_is_api_url(value):
+    """输入是否为在线 API 地址：仅按 http/https 前缀识别，不自动补协议。"""
+    v = (value or '').strip().lower()
+    return v.startswith('http://') or v.startswith('https://')
+
+
+def _bg_api_valid_url(value):
+    try:
+        parsed = urllib.parse.urlparse((value or '').strip())
+        return parsed.scheme in ('http', 'https') and bool(parsed.netloc)
+    except Exception:
+        return False
+
+
+def _bg_api_expand_url(url):
+    """替换 {date}/{timestamp}/{random} 占位符，供随机图接口绕过自身缓存。"""
+    if not url:
+        return url
+    now = time.time()
+    replacements = {
+        '{date}': time.strftime('%Y-%m-%d', time.localtime(now)),
+        '{timestamp}': str(int(now)),
+        '{random}': str(int(now * 1000) + (os.getpid() % 1000)),
+    }
+    for token, repl in replacements.items():
+        url = url.replace(token, repl)
+    return url
+
+
+def _bg_api_detect_ext(data):
+    """按文件头识别图片类型，返回扩展名；非图片返回空串。"""
+    if not data:
+        return ''
+    if data[0:2] == b'\xFF\xD8':
+        return '.jpg'
+    if data[0:8] == b'\x89PNG\r\n\x1a\n':
+        return '.png'
+    if data[0:6] in (b'GIF87a', b'GIF89a'):
+        return '.gif'
+    if data[0:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return '.webp'
+    return ''
+
+
+def _bg_api_json_get(data, path):
+    """按 a.b[0].c 形式的路径取 JSON 值；path 为空返回 None。"""
+    if not path:
+        return None
+    current = data
+    for part in str(path).split('.'):
+        if not part:
+            continue
+        name = part
+        while name:
+            bracket = name.find('[')
+            if bracket < 0:
+                key, name = name, ''
+            else:
+                key, name = name[:bracket], name[bracket:]
+            if key:
+                if isinstance(current, dict) and key in current:
+                    current = current[key]
+                else:
+                    return None
+            if name.startswith('['):
+                end = name.find(']')
+                if end < 0:
+                    return None
+                try:
+                    idx = int(name[1:end])
+                except ValueError:
+                    return None
+                if isinstance(current, list) and -len(current) <= idx < len(current):
+                    current = current[idx]
+                else:
+                    return None
+                name = name[end + 1:]
+    return current
+
+
+def _bg_api_find_image_url(data, path, base_url):
+    """从 JSON 解析图片地址：优先用户指定路径，其次常见候选字段，最后递归兜底。
+    相对地址（如 Bing 的 /th?id=...）按响应地址补全。"""
+    candidates = []
+    if path:
+        candidates.append(path)
+    candidates.extend(BG_API_JSON_CANDIDATES)
+    for candidate in candidates:
+        value = _bg_api_json_get(data, candidate)
+        if isinstance(value, str) and value.strip():
+            return urllib.parse.urljoin(base_url, value.strip())
+    stack = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, str):
+            s = node.strip()
+            low = s.lower()
+            if low.startswith(('http://', 'https://')):
+                if os.path.splitext(urllib.parse.urlparse(low).path)[1] in BG_CAROUSEL_EXTENSIONS:
+                    return s
+    return ''
+
+
+class _BgApiError(Exception):
+    """在线图片拉取错误：code 直接作为状态里的 error 值返回给客户端。"""
+
+    def __init__(self, code, message=''):
+        Exception.__init__(self, message or code)
+        self.code = code
+
+
+def _bg_api_http_get(url, accept):
+    req = urllib.request.Request(url, headers={
+        'User-Agent': 'Mozilla/5.0 (TackList BgCarousel)',
+        'Accept': accept,
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=BG_API_TIMEOUT) as resp:
+            content_type = (resp.headers.get('Content-Type') or '').lower()
+            final_url = resp.geturl() or url
+            raw = resp.read(BG_API_MAX_BYTES + 1)
+    except urllib.error.HTTPError as e:
+        raise _BgApiError('api_fetch_failed', 'HTTP %s' % e.code)
+    except urllib.error.URLError as e:
+        raise _BgApiError('api_fetch_failed', str(getattr(e, 'reason', e)))
+    except Exception as e:
+        raise _BgApiError('api_fetch_failed', str(e))
+    if len(raw) > BG_API_MAX_BYTES:
+        raise _BgApiError('api_too_large')
+    return raw, content_type, final_url
+
+
+def _bg_api_fetch_image_bytes(api_url, json_path):
+    """拉取在线图片，返回 (bytes, ext)。支持直链图片或 JSON 包裹图片地址。"""
+    url = _bg_api_expand_url(api_url)
+    if not _bg_api_valid_url(url):
+        raise _BgApiError('api_url_invalid')
+    raw, content_type, final_url = _bg_api_http_get(
+        url, 'image/*,application/json;q=0.9,*/*;q=0.8')
+    ext = _bg_api_detect_ext(raw)
+    if ext:
+        return raw, ext
+    # 不是图片：尝试按 JSON 解析（部分接口 Content-Type 为 text/plain）
+    head = raw.lstrip()[:1]
+    is_json = ('json' in content_type) or head in (b'{', b'[')
+    if not is_json:
+        raise _BgApiError('api_invalid_image')
+    try:
+        data = json.loads(raw.decode('utf-8'))
+    except Exception:
+        raise _BgApiError('api_json_invalid')
+    image_url = _bg_api_find_image_url(data, json_path, final_url)
+    if not image_url:
+        raise _BgApiError('api_json_not_found')
+    if not _bg_api_valid_url(image_url):
+        raise _BgApiError('api_url_invalid')
+    raw2, _content_type2, _final2 = _bg_api_http_get(image_url, 'image/*')
+    ext2 = _bg_api_detect_ext(raw2)
+    if not ext2:
+        raise _BgApiError('api_invalid_image')
+    return raw2, ext2
+
+
+def _bg_api_cache_clear():
+    """清空在线图片缓存（重置数据专用；尽力而为，不影响主流程）。"""
+    try:
+        if not os.path.isdir(BG_API_CACHE_DIR):
+            return
+        for name in os.listdir(BG_API_CACHE_DIR):
+            fp = os.path.join(BG_API_CACHE_DIR, name)
+            if os.path.isfile(fp):
+                try:
+                    os.remove(fp)
+                except Exception:
+                    pass
+    except Exception as e:
+        print("Bg api cache clear error: %s" % str(e))
+
+
+def _bg_api_cache_cleanup(keep, current_path):
+    """只保留最近 N 个缓存文件；当前使用的文件永不删除。"""
+    try:
+        if not os.path.isdir(BG_API_CACHE_DIR):
+            return
+        files = []
+        for name in os.listdir(BG_API_CACHE_DIR):
+            fp = os.path.join(BG_API_CACHE_DIR, name)
+            if os.path.isfile(fp):
+                files.append((os.path.getmtime(fp), fp))
+        files.sort(reverse=True)
+        for idx, (_mtime, fp) in enumerate(files):
+            if idx < keep or fp == current_path:
+                continue
+            try:
+                os.remove(fp)
+            except Exception:
+                pass
+    except Exception as e:
+        print("Bg api cache cleanup error: %s" % str(e))
+
+
+def _bg_carousel_invalidate_api_fetch_locked():
+    """让在途的在线拉取结果失效（地址/开关变化时调用，调用方需已持有锁）。"""
+    if bg_carousel_state.get('apiFetching'):
+        # 用新的 uuid 作废旧结果：reset 重置为 '' 也不会与新请求撞号
+        bg_carousel_state['apiRequestId'] = uuid.uuid4().hex
+        bg_carousel_state['apiFetching'] = False
+
+
+def _bg_carousel_start_api_fetch_locked(force=True):
+    """启动一次在线图片拉取（不阻塞调用线程，调用方需已持有 bg_carousel_lock）。
+
+    force=True：立即拉取新图；force=False：当前缓存图仍有效时仅重置节奏并重发。"""
+    if not bg_carousel_state.get('enabled'):
+        _bg_carousel_save_locked()
+        return
+    api_url = bg_carousel_state.get('directory', '')
+    if not _bg_is_api_url(api_url):
+        return
+    current = bg_carousel_state.get('currentFile', '')
+    if not force and current and os.path.isfile(current) and \
+            bg_carousel_state.get('sourceKey') == ('api:' + api_url):
+        # 保留当前图：仅 bump switchId 让客户端重新应用，并按新节奏倒计时
+        bg_carousel_state['switchId'] += 1
+        bg_carousel_state['nextSwitchAt'] = time.time() + _bg_carousel_interval_seconds_locked()
+        _bg_carousel_save_locked()
+        return
+    if bg_carousel_state.get('apiFetching'):
+        return
+    bg_carousel_state['apiFetching'] = True
+    # 清掉上一来源遗留的错误（如 no_directory），避免拉取期间仍显示旧提示；
+    # 拉取若失败会重新写入新错误并递增 errorId 触发 Toast
+    if bg_carousel_state.get('error'):
+        bg_carousel_state['error'] = ''
+        bg_carousel_state['errorId'] += 1
+    request_id = uuid.uuid4().hex
+    bg_carousel_state['apiRequestId'] = request_id
+    # 先占住节奏，避免守护线程在拉取期间每秒重复触发
+    bg_carousel_state['nextSwitchAt'] = time.time() + _bg_carousel_interval_seconds_locked()
+    _bg_carousel_save_locked()
+    threading.Thread(
+        target=_bg_carousel_api_fetch_worker,
+        args=(api_url, bg_carousel_state.get('apiJsonPath', ''), request_id),
+        daemon=True).start()
+
+
+def _bg_carousel_api_fetch_worker(api_url, json_path, request_id):
+    """后台拉取在线图片：网络 I/O 全程不持锁，成功/失败后再回锁内提交状态。"""
+    filepath = ''
+    error_code = ''
+    try:
+        data, ext = _bg_api_fetch_image_bytes(api_url, json_path)
+        os.makedirs(BG_API_CACHE_DIR, exist_ok=True)
+        filename = 'api_%s_%s%s' % (
+            time.strftime('%Y%m%d_%H%M%S'), uuid.uuid4().hex[:8], ext)
+        filepath = os.path.join(BG_API_CACHE_DIR, filename)
+        tmp_path = filepath + '.tmp'
+        with open(tmp_path, 'wb') as f:
+            f.write(data)
+        os.replace(tmp_path, filepath)
+    except _BgApiError as e:
+        error_code = e.code
+    except Exception as e:
+        error_code = 'api_fetch_failed'
+        print("Bg api fetch error: %s" % str(e))
+
+    with bg_carousel_lock:
+        # 过期结果（期间改了地址/关闭轮播/又发起了新请求）：丢弃并清理文件
+        if request_id != bg_carousel_state.get('apiRequestId'):
+            if filepath:
+                try:
+                    os.remove(filepath)
+                except Exception:
+                    pass
+            return
+        bg_carousel_state['apiFetching'] = False
+        bg_carousel_state['apiLastAttemptAt'] = time.time()
+        now = time.time()
+        if error_code:
+            bg_carousel_state['error'] = error_code
+            bg_carousel_state['errorId'] += 1
+            retry = int(bg_carousel_state.get('apiRetryCount', 0)) + 1
+            bg_carousel_state['apiRetryCount'] = retry
+            if retry >= BG_API_MAX_RETRIES:
+                bg_carousel_state['nextSwitchAt'] = now + _bg_carousel_interval_seconds_locked()
+            else:
+                bg_carousel_state['nextSwitchAt'] = now + BG_API_RETRY_SECONDS
+            # 从未成功过：清空当前图，回退默认背景；已有旧图则保留作兜底
+            current = bg_carousel_state.get('currentFile', '')
+            if not (current and os.path.isfile(current)):
+                bg_carousel_state['currentFile'] = ''
+                bg_carousel_state['currentIndex'] = 0
+                bg_carousel_state['imageCount'] = 0
+                bg_carousel_state['switchId'] += 1
+            _bg_carousel_save_locked()
+            print("Bg api fetch failed: %s" % error_code)
+            return
+        if bg_carousel_state.get('error'):
+            bg_carousel_state['error'] = ''
+            bg_carousel_state['errorId'] += 1
+        bg_carousel_state['currentFile'] = filepath
+        bg_carousel_state['currentIndex'] = 0
+        bg_carousel_state['imageCount'] = 1
+        bg_carousel_state['switchId'] += 1
+        bg_carousel_state['nextSwitchAt'] = now + _bg_carousel_interval_seconds_locked()
+        bg_carousel_state['apiRetryCount'] = 0
+        bg_carousel_state['sourceKey'] = 'api:' + api_url
+        _bg_carousel_save_locked()
+    _bg_api_cache_cleanup(BG_API_KEEP_CACHE_FILES, filepath)
 
 
 def _bg_image_valid(filepath):
@@ -2294,7 +2647,12 @@ def _bg_carousel_scan_locked():
 def _bg_carousel_advance_locked(keep_current=False):
     """计算并应用下一张图片：更新 currentFile/currentIndex/switchId/nextSwitchAt。
     keep_current=True 时若当前图仍有效则原样重发（用于重新启用轮播，仅 bump switchId 让客户端重新应用）。
-    目录为空时进入 error 态并清空当前图（客户端回退默认背景）；图片恢复后自动解除。"""
+    本地目录为空时进入 error 态并清空当前图（客户端回退默认背景）；图片恢复后自动解除。
+    在线 API 源：只启动后台拉取，不在此处做网络 I/O（避免长时间持有 bg_carousel_lock）。"""
+    directory = bg_carousel_state.get('directory', '')
+    if _bg_is_api_url(directory):
+        _bg_carousel_start_api_fetch_locked(force=not keep_current)
+        return
     images = _bg_carousel_scan_locked()
     bg_carousel_state['imageCount'] = len(images)
     now = time.time()
@@ -2336,19 +2694,25 @@ def _bg_carousel_advance_locked(keep_current=False):
     bg_carousel_state['currentIndex'] = pick
     bg_carousel_state['switchId'] += 1
     bg_carousel_state['nextSwitchAt'] = now + _bg_carousel_interval_seconds_locked()
+    bg_carousel_state['sourceKey'] = 'directory'
     _bg_carousel_save_locked()
 
 
 def _bg_carousel_public_state_locked():
     """输出给客户端的状态（不含绝对路径，仅文件名）"""
     current = bg_carousel_state.get('currentFile', '')
+    directory = bg_carousel_state.get('directory', '')
+    is_api = _bg_is_api_url(directory)
     return {
         'enabled': bool(bg_carousel_state.get('enabled')),
-        'directory': bg_carousel_state.get('directory', ''),
-        'directoryExists': os.path.isdir(bg_carousel_state.get('directory', '')),
-        'interval': bg_carousel_state.get('interval', 30),
-        'intervalUnit': bg_carousel_state.get('intervalUnit', 'minutes'),
+        'source': 'api' if is_api else 'directory',
+        'directory': directory,
+        'directoryExists': (not is_api) and os.path.isdir(directory),
+        'interval': bg_carousel_state.get('interval', 1),
+        'intervalUnit': bg_carousel_state.get('intervalUnit', 'days'),
         'order': bg_carousel_state.get('order', 'sequential'),
+        'apiJsonPath': bg_carousel_state.get('apiJsonPath', ''),
+        'apiFetching': bool(bg_carousel_state.get('apiFetching')),
         'currentFile': os.path.basename(current) if current else '',
         'currentIndex': bg_carousel_state.get('currentIndex', 0),
         'imageCount': bg_carousel_state.get('imageCount', 0),
@@ -2367,8 +2731,13 @@ def bg_carousel_loop():
                 if bg_carousel_state.get('enabled') and bg_carousel_state.get('directory', ''):
                     now = time.time()
                     current = bg_carousel_state.get('currentFile', '')
+                    is_api = _bg_is_api_url(bg_carousel_state.get('directory', ''))
                     if now >= bg_carousel_state.get('nextSwitchAt', 0):
                         _bg_carousel_advance_locked()
+                    elif is_api:
+                        # 缓存图被删除/首次启用：立即拉取（拉取中不重复触发）
+                        if not bg_carousel_state.get('apiFetching') and (not current or not os.path.isfile(current)):
+                            _bg_carousel_advance_locked()
                     elif current and not os.path.isfile(current):
                         # 当前图片被删除（服务运行期间）：立即换下一张
                         _bg_carousel_advance_locked()
@@ -3149,6 +3518,576 @@ def cleanup_notified_ids():
         pass
 
 
+# ==================== 版本检查与升级 ====================
+# 在线版：服务端访问 Gitee Release（GitHub 兜底）→ 下载源码归档 → 覆盖程序文件。
+# 离线版：前端上传 zip/tar → 服务端安全解压 → 覆盖程序文件。
+# 两者共用 _apply_update_package；用户数据与运行态文件一律不覆盖，升级前备份程序文件。
+UPDATE_GITEE_REPO = 'swann-h/TackList'
+UPDATE_GITHUB_REPO = 'Swann-H/TackList'
+UPDATE_CHECK_TTL = 600  # 检查结果缓存 10 分钟，避免频繁打开关于页打爆 Gitee API
+UPDATE_MAX_ARCHIVE_BYTES = 300 * 1024 * 1024       # 更新包大小上限
+UPDATE_MAX_EXTRACTED_BYTES = 1024 * 1024 * 1024    # 解压后体积上限
+UPDATE_MAX_EXTRACTED_FILES = 50000                 # 解压后文件数上限
+UPDATE_LOCK = threading.Lock()
+_update_check_cache = {'ts': 0.0, 'data': None}
+# 进程启动时间戳：前端据此判断"服务是否已经换成新进程"，比版本号更可靠
+SERVER_STARTED_AT = int(time.time() * 1000)
+# 升级标记：新进程成功启动后会删除；watchdog 超时仍存在则回滚
+UPDATE_MARKER_FILE = os.path.join(DIRECTORY, '.update-pending.json')
+
+# 这些文件属于用户数据 / 本机运行态，即使出现在更新包里也不能覆盖
+_UPDATE_PROTECT_NAMES = {
+    'data.json', 'bg_carousel.json', 'webdav_config.json', 'webdav_config.json.tmp',
+    'holiday_data.json', 'python.conf', 'server.log', 'launcher.log',
+    'server.pid', 'server.port', 'launch.lock', '.data.lock', 'tacklist-reminders.ics',
+    '.DS_Store', 'Thumbs.db', '.update-pending.json',
+}
+_UPDATE_PROTECT_PREFIXES = ('data.json',)  # 含 data.json.bak-* 等历史副本
+_UPDATE_PROTECT_DIRS = {
+    'attachments', 'backups', 'bg_api_cache', 'pomodoro_archive',
+    '.git', '.trae', '.vscode', '.idea', '.workbuddy', '.workbuddy-ai',
+    'documents', 'tmp', '__pycache__', 'android', 'node_modules',
+}
+_UPDATE_REQUIRED_FILES = ('server.py', 'index.html', 'index_offline.html')
+
+
+def _update_request_allowed(headers):
+    """升级接口带自定义头 + 同源校验，挡住其他网页对 localhost 的 CSRF 式调用。"""
+    if (headers.get('X-TackList-Update') or '') != '1':
+        return False
+    origin = headers.get('Origin') or ''
+    if not origin:
+        return True
+    host = (headers.get('Host') or '').lower()
+    try:
+        return urllib.parse.urlsplit(origin).netloc.lower() == host
+    except Exception:
+        return False
+
+
+def _version_tuple(value):
+    m = re.match(r'^\s*[vV]?(\d+(?:\.\d+)*)', value or '')
+    if not m:
+        return ()
+    return tuple(int(p) for p in m.group(1).split('.'))
+
+
+def _version_is_newer(latest, current):
+    a = _version_tuple(latest)
+    b = _version_tuple(current)
+    if not a or not b:
+        return False
+    width = max(len(a), len(b))
+    return a + (0,) * (width - len(a)) > b + (0,) * (width - len(b))
+
+
+def _http_get_json(url, timeout=10):
+    req = urllib.request.Request(url, headers={
+        'User-Agent': 'Mozilla/5.0 (TackList Updater)',
+        'Accept': 'application/json',
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+    return json.loads(raw.decode('utf-8'))
+
+
+def _fetch_latest_release():
+    """优先 Gitee，失败回退 GitHub。返回 tag / 版本 / 下载地址 / 更新说明。"""
+    errors = []
+    try:
+        data = _http_get_json('https://gitee.com/api/v5/repos/%s/releases/latest' % UPDATE_GITEE_REPO)
+        tag = (data.get('tag_name') or '').strip()
+        if tag:
+            # 注意：/archive/refs/tags/xxx.zip 对脚本请求会返回带 JS 打包等待页的 HTML，
+            # /repository/archive/xxx.zip 才能直接 302 到带签名的归档地址。
+            download_url = 'https://gitee.com/%s/repository/archive/%s.zip' % (
+                UPDATE_GITEE_REPO, urllib.parse.quote(tag))
+            return {
+                'source': 'gitee',
+                'tag': tag,
+                'version': tag.lstrip('vV'),
+                'notes': data.get('body') or '',
+                'downloadUrl': download_url,
+                'fallbackDownloadUrl': 'https://github.com/%s/archive/refs/tags/%s.zip' % (
+                    UPDATE_GITHUB_REPO, urllib.parse.quote(tag)),
+                'releaseUrl': 'https://gitee.com/%s/releases/tag/%s' % (
+                    UPDATE_GITEE_REPO, urllib.parse.quote(tag)),
+            }
+    except Exception as e:
+        errors.append('Gitee: %s' % e)
+
+    try:
+        data = _http_get_json('https://api.github.com/repos/%s/releases/latest' % UPDATE_GITHUB_REPO)
+        tag = (data.get('tag_name') or '').strip()
+        if tag:
+            download_url = data.get('zipball_url') or ''
+            if not download_url:
+                download_url = 'https://github.com/%s/archive/refs/tags/%s.zip' % (
+                    UPDATE_GITHUB_REPO, urllib.parse.quote(tag))
+            return {
+                'source': 'github',
+                'tag': tag,
+                'version': tag.lstrip('vV'),
+                'notes': data.get('body') or '',
+                'downloadUrl': download_url,
+                'fallbackDownloadUrl': 'https://github.com/%s/archive/refs/tags/%s.zip' % (
+                    UPDATE_GITHUB_REPO, urllib.parse.quote(tag)),
+                'releaseUrl': data.get('html_url') or '',
+            }
+    except Exception as e:
+        errors.append('GitHub: %s' % e)
+
+    raise RuntimeError('；'.join(errors) or '无法连接更新服务器')
+
+
+def _check_update_info(force=False):
+    now = time.time()
+    cached = _update_check_cache.get('data')
+    if not force and cached and now - _update_check_cache.get('ts', 0) < UPDATE_CHECK_TTL:
+        info = dict(cached)
+    else:
+        info = _fetch_latest_release()
+        _update_check_cache['ts'] = now
+        _update_check_cache['data'] = dict(info)
+    info['current'] = APP_VERSION
+    info['hasUpdate'] = _version_is_newer(info.get('version'), APP_VERSION)
+    return info
+
+
+def _download_one_archive(url):
+    # Gitee 对浏览器 UA 会返回"正在打包"的 HTML 等待页，改用下载器 UA 才直接 302 到归档。
+    req = urllib.request.Request(url, headers={
+        'User-Agent': 'curl/8.9.1',
+        'Accept': '*/*',
+    })
+    fd, path = tempfile.mkstemp(prefix='tacklist-update-', suffix='.download')
+    total = 0
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > UPDATE_MAX_ARCHIVE_BYTES:
+                        raise ValueError('更新包超过大小上限')
+                    out.write(chunk)
+    except Exception:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def _download_update_archive(url, fallback_url=''):
+    """主地址下载并校验归档格式；失败或拿到 HTML 时自动回退到备用地址。"""
+    candidates = [url]
+    if fallback_url and fallback_url != url:
+        candidates.append(fallback_url)
+    last_error = ''
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            path = _download_one_archive(candidate)
+        except Exception as e:
+            last_error = str(e)
+            continue
+        if _detect_archive_kind(path):
+            return path
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        last_error = '下载内容不是有效的 zip / tar 包'
+    raise RuntimeError(last_error or '下载更新包失败')
+
+
+def _is_within_directory(path, directory):
+    try:
+        return os.path.commonpath([os.path.abspath(path), os.path.abspath(directory)]) == os.path.abspath(directory)
+    except ValueError:
+        return False
+
+
+def _archive_member_parts(name):
+    raw = (name or '').replace('\\', '/')
+    if raw.startswith('/') or re.match(r'^[A-Za-z]:', raw):
+        raise ValueError('更新包中包含非法绝对路径')
+    parts = [p for p in raw.split('/') if p not in ('', '.')]
+    if any(p == '..' for p in parts):
+        raise ValueError('更新包中包含路径穿越')
+    return parts
+
+
+def _safe_extract_zip(zf, dest):
+    total = 0
+    count = 0
+    for info in zf.infolist():
+        parts = _archive_member_parts(info.filename)
+        if not parts:
+            continue
+        target = os.path.join(dest, *parts)
+        if not _is_within_directory(target, dest):
+            raise ValueError('更新包中包含非法路径')
+        mode = (info.external_attr >> 16) & 0o170000
+        if mode == 0o120000:
+            raise ValueError('更新包中不允许包含符号链接')
+        if info.is_dir():
+            os.makedirs(target, exist_ok=True)
+            continue
+        count += 1
+        if count > UPDATE_MAX_EXTRACTED_FILES:
+            raise ValueError('更新包文件数量过多')
+        os.makedirs(os.path.dirname(target) or dest, exist_ok=True)
+        with zf.open(info) as src, open(target, 'wb') as out:
+            while True:
+                chunk = src.read(256 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > UPDATE_MAX_EXTRACTED_BYTES:
+                    raise ValueError('更新包解压后体积过大')
+                out.write(chunk)
+
+
+def _safe_extract_tar(tf, dest):
+    total = 0
+    count = 0
+    for member in tf.getmembers():
+        parts = _archive_member_parts(member.name)
+        if not parts:
+            continue
+        if member.issym() or member.islnk() or member.isdev():
+            raise ValueError('更新包中不允许包含链接或设备文件')
+        target = os.path.join(dest, *parts)
+        if not _is_within_directory(target, dest):
+            raise ValueError('更新包中包含非法路径')
+        if member.isdir():
+            os.makedirs(target, exist_ok=True)
+            continue
+        if not member.isfile():
+            continue
+        count += 1
+        if count > UPDATE_MAX_EXTRACTED_FILES:
+            raise ValueError('更新包文件数量过多')
+        os.makedirs(os.path.dirname(target) or dest, exist_ok=True)
+        src = tf.extractfile(member)
+        if src is None:
+            continue
+        with src, open(target, 'wb') as out:
+            while True:
+                chunk = src.read(256 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > UPDATE_MAX_EXTRACTED_BYTES:
+                    raise ValueError('更新包解压后体积过大')
+                out.write(chunk)
+
+
+def _detect_archive_kind(path):
+    try:
+        if zipfile.is_zipfile(path):
+            return 'zip'
+    except Exception:
+        pass
+    try:
+        if tarfile.is_tarfile(path):
+            return 'tar'
+    except Exception:
+        pass
+    return ''
+
+
+def _extract_update_archive(archive_path):
+    kind = _detect_archive_kind(archive_path)
+    if not kind:
+        raise ValueError('无法识别更新包格式，请上传 zip / tar / tar.gz')
+    tmp_root = tempfile.mkdtemp(prefix='tacklist-update-extract-')
+    dest = os.path.join(tmp_root, 'package')
+    os.makedirs(dest, exist_ok=True)
+    try:
+        if kind == 'zip':
+            with zipfile.ZipFile(archive_path, 'r') as zf:
+                _safe_extract_zip(zf, dest)
+        else:
+            with tarfile.open(archive_path, 'r:*') as tf:
+                _safe_extract_tar(tf, dest)
+    except Exception:
+        shutil.rmtree(tmp_root, ignore_errors=True)
+        raise
+    return tmp_root, dest
+
+
+def _looks_like_update_root(path):
+    return all(os.path.isfile(os.path.join(path, name)) for name in _UPDATE_REQUIRED_FILES)
+
+
+def _find_update_root(extract_dir):
+    if _looks_like_update_root(extract_dir):
+        return extract_dir
+    found = []
+    for name in sorted(os.listdir(extract_dir)):
+        p = os.path.join(extract_dir, name)
+        if os.path.isdir(p) and _looks_like_update_root(p):
+            found.append(p)
+    if not found:
+        # 兼容"压缩包外面多套了一层目录"的工具
+        for name in sorted(os.listdir(extract_dir)):
+            p = os.path.join(extract_dir, name)
+            if not os.path.isdir(p):
+                continue
+            for sub in sorted(os.listdir(p)):
+                q = os.path.join(p, sub)
+                if os.path.isdir(q) and _looks_like_update_root(q):
+                    found.append(q)
+    if len(found) == 1:
+        return found[0]
+    raise ValueError('更新包内容不完整：需要包含 server.py、index.html、index_offline.html')
+
+
+def _read_package_version(root):
+    try:
+        with open(os.path.join(root, 'server.py'), 'r', encoding='utf-8') as f:
+            source = f.read(512 * 1024)
+        m = re.search(r'^\s*APP_VERSION\s*=\s*[\'"]([^\'"]+)[\'"]', source, re.M)
+        if m:
+            return m.group(1).strip()
+    except Exception:
+        pass
+    return ''
+
+
+def _validate_update_package(root):
+    """应用前先编译 server.py，挡住语法错误导致的"升级后服务起不来"。"""
+    server_path = os.path.join(root, 'server.py')
+    try:
+        with open(server_path, 'r', encoding='utf-8') as f:
+            source = f.read()
+        compile(source, server_path, 'exec')
+    except Exception as e:
+        raise ValueError('更新包中的 server.py 无法编译：%s' % e)
+
+
+def _iter_update_files(root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = os.path.relpath(dirpath, root)
+        if rel_dir == '.':
+            dirnames[:] = [d for d in dirnames if d not in _UPDATE_PROTECT_DIRS]
+        else:
+            top = rel_dir.split(os.sep)[0]
+            if top in _UPDATE_PROTECT_DIRS:
+                dirnames[:] = []
+                continue
+        for name in filenames:
+            rel = name if rel_dir == '.' else os.path.join(rel_dir, name)
+            if rel.split(os.sep)[0] in _UPDATE_PROTECT_DIRS:
+                continue
+            if name in _UPDATE_PROTECT_NAMES:
+                continue
+            if any(name.startswith(prefix) for prefix in _UPDATE_PROTECT_PREFIXES):
+                continue
+            yield rel
+
+
+def _cleanup_upgrade_backups(keep=5):
+    if not os.path.isdir(BACKUP_DIR):
+        return
+    try:
+        dirs = [os.path.join(BACKUP_DIR, d) for d in os.listdir(BACKUP_DIR) if d.startswith('upgrade_')]
+        dirs.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    except OSError:
+        return
+    for path in dirs[keep:]:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _apply_update_package(root, target_version):
+    """覆盖程序文件；失败时用本次备份自动回滚。返回 (备份目录, 覆盖文件数)。"""
+    safe_tag = re.sub(r'[^0-9A-Za-z._-]', '', target_version or 'unknown')
+    backup_name = 'upgrade_%s_%s' % (safe_tag, time.strftime('%Y%m%d-%H%M%S'))
+    backup_dir = os.path.join(BACKUP_DIR, backup_name)
+    os.makedirs(backup_dir, exist_ok=True)
+    backed_up = []
+    created = []
+    file_count = 0
+    try:
+        # 先落升级标记：新进程成功启动后会删除它；watchdog 超时仍存在则回滚
+        with open(UPDATE_MARKER_FILE, 'w', encoding='utf-8') as marker_fp:
+            json.dump({
+                'backupDir': backup_dir,
+                'from': APP_VERSION,
+                'to': target_version or '',
+                'createdAt': int(time.time() * 1000),
+            }, marker_fp, ensure_ascii=False)
+        for rel in _iter_update_files(root):
+            src = os.path.join(root, rel)
+            dst = os.path.join(DIRECTORY, rel)
+            if not _is_within_directory(dst, DIRECTORY):
+                raise ValueError('更新包路径非法：%s' % rel)
+            old_mode = None
+            if os.path.isfile(dst):
+                bdst = os.path.join(backup_dir, rel)
+                os.makedirs(os.path.dirname(bdst), exist_ok=True)
+                shutil.copy2(dst, bdst)
+                backed_up.append(rel)
+                try:
+                    old_mode = os.stat(dst).st_mode & 0o777
+                except OSError:
+                    old_mode = None
+            elif not os.path.exists(dst):
+                created.append(rel)
+            os.makedirs(os.path.dirname(dst) or DIRECTORY, exist_ok=True)
+            # 先写临时文件再原子替换，避免浏览器在覆盖途中读到半个文件
+            tmp_dst = dst + '.tacklist-update-tmp'
+            try:
+                shutil.copy2(src, tmp_dst)
+                # Linux 下保留原可执行位；新增 .sh 脚本默认给执行权限
+                if old_mode is not None:
+                    try:
+                        os.chmod(tmp_dst, old_mode)
+                    except OSError:
+                        pass
+                elif os.name != 'nt' and rel.lower().endswith('.sh'):
+                    try:
+                        os.chmod(tmp_dst, 0o755)
+                    except OSError:
+                        pass
+                os.replace(tmp_dst, dst)
+            finally:
+                try:
+                    if os.path.exists(tmp_dst):
+                        os.remove(tmp_dst)
+                except OSError:
+                    pass
+            file_count += 1
+    except Exception:
+        for rel in reversed(created):
+            try:
+                os.remove(os.path.join(DIRECTORY, rel))
+            except OSError:
+                pass
+        for rel in reversed(backed_up):
+            try:
+                shutil.copy2(os.path.join(backup_dir, rel), os.path.join(DIRECTORY, rel))
+            except OSError:
+                pass
+        try:
+            os.remove(UPDATE_MARKER_FILE)
+        except OSError:
+            pass
+        raise
+    # 清掉旧的 server.pyc，避免将来某次源码 mtime/大小恰好相同时复用旧字节码
+    try:
+        pycache = os.path.join(DIRECTORY, '__pycache__')
+        if os.path.isdir(pycache):
+            for name in os.listdir(pycache):
+                if name.startswith('server.') and name.endswith('.pyc'):
+                    os.remove(os.path.join(pycache, name))
+    except OSError:
+        pass
+    _cleanup_upgrade_backups()
+    return backup_dir, file_count
+
+
+def _spawn_update_watchdog():
+    """独立进程看门狗：新服务 20 秒内没清掉升级标记就恢复备份并拉起旧服务。"""
+    code = r'''
+import json, os, shutil, subprocess, sys, time
+marker, directory, executable, timeout = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
+server_argv = sys.argv[5:]
+deadline = time.time() + timeout
+while time.time() < deadline:
+    time.sleep(1)
+    if not os.path.exists(marker):
+        sys.exit(0)
+try:
+    with open(marker, 'r', encoding='utf-8') as f:
+        info = json.load(f)
+    backup = info.get('backupDir') or ''
+    if backup and os.path.isdir(backup):
+        for base, dirs, files in os.walk(backup):
+            rel = os.path.relpath(base, backup)
+            for name in files:
+                src = os.path.join(base, name)
+                dst = os.path.join(directory, name) if rel == '.' else os.path.join(directory, rel, name)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+    try:
+        with open(os.path.join(directory, 'server.log'), 'a', encoding='utf-8') as lf:
+            lf.write('[update] new server did not start in time, rolled back to %s\n' % (info.get('from') or '?'))
+    except OSError:
+        pass
+finally:
+    try:
+        os.remove(marker)
+    except OSError:
+        pass
+    log = subprocess.DEVNULL
+    try:
+        log = open(os.path.join(directory, 'server.log'), 'a', encoding='utf-8')
+    except OSError:
+        pass
+    kwargs = {}
+    if os.name == 'nt':
+        kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
+    subprocess.Popen([executable] + server_argv, cwd=directory, stdout=log, stderr=log, **kwargs)
+    if log is not subprocess.DEVNULL:
+        log.close()
+'''
+    cmd = [sys.executable, '-c', code, UPDATE_MARKER_FILE, DIRECTORY, sys.executable, '20'] + list(sys.argv)
+    kwargs = {}
+    if os.name == 'nt':
+        kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
+    else:
+        kwargs['start_new_session'] = True
+    subprocess.Popen(cmd, cwd=DIRECTORY, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
+
+
+def _schedule_update_restart(server):
+    """先关旧服务（释放端口）再拉起新进程，避免 Windows 上双绑同端口。"""
+    def run():
+        try:
+            if os.path.exists(UPDATE_MARKER_FILE):
+                _spawn_update_watchdog()
+        except Exception as e:
+            print('Update watchdog spawn failed: %s' % str(e))
+        time.sleep(0.8)  # 等升级响应写出
+        try:
+            server.shutdown()
+        except Exception:
+            pass
+        time.sleep(0.6)
+        log_fp = None
+        try:
+            log_fp = open(os.path.join(DIRECTORY, 'server.log'), 'a', encoding='utf-8')
+        except Exception:
+            log_fp = None
+        try:
+            kwargs = {}
+            if os.name == 'nt':
+                kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
+            subprocess.Popen(
+                [sys.executable] + sys.argv,
+                cwd=DIRECTORY,
+                stdout=log_fp or subprocess.DEVNULL,
+                stderr=log_fp or subprocess.DEVNULL,
+                **kwargs
+            )
+        except Exception as e:
+            print('Update restart failed: %s' % str(e))
+        finally:
+            if log_fp is not None:
+                log_fp.close()
+
+    # 非守护线程：main() 返回后进程会等它拉起新进程再退出
+    threading.Thread(target=run, daemon=False).start()
+
+
 class TodoHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -3181,10 +4120,13 @@ class TodoHandler(BaseHTTPRequestHandler):
         """
         size = os.path.getsize(filepath)
         safe_name = urllib.parse.quote(download_name, safe='')
+        # send_header 默认按 latin-1 编码：裸 filename= 必须为 ASCII，
+        # 中文名通过 filename*=UTF-8'' 下发，避免摘要导出等中文文件名直接抛 UnicodeEncodeError
+        ascii_name = download_name.encode('ascii', 'ignore').decode('ascii').strip() or 'download'
         self.send_response(200)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Disposition',
-                         "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (download_name, safe_name))
+                         "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (ascii_name, safe_name))
         self.send_header('Content-Length', str(size))
         self.send_cors_headers()
         self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
@@ -3482,6 +4424,31 @@ class TodoHandler(BaseHTTPRequestHandler):
             self.send_file_download(filepath, filename, ctype)
             return
 
+        # 当前版本号（关于页动态显示；发版只需改 server.py 的 APP_VERSION）
+        if path == '/api/version':
+            self.send_json_response({'version': APP_VERSION, 'startedAt': SERVER_STARTED_AT})
+            return
+
+        # 在线版检查更新：服务端访问 Gitee（GitHub 兜底），浏览器不直连避免 CORS
+        if path == '/api/update/check':
+            query = urllib.parse.parse_qs(parsed.query)
+            force = (query.get('force') or ['0'])[0] in ('1', 'true', 'yes')
+            try:
+                info = _check_update_info(force=force)
+            except Exception as e:
+                self.send_error_json('检查更新失败：%s' % str(e), 502)
+                return
+            self.send_json_response({
+                'current': info.get('current'),
+                'latest': info.get('version'),
+                'tag': info.get('tag'),
+                'source': info.get('source'),
+                'hasUpdate': info.get('hasUpdate'),
+                'releaseUrl': info.get('releaseUrl'),
+                'notes': info.get('notes'),
+            })
+            return
+
         if path == '/' or path == '':
             # 默认使用离线版本（本地资源），用户可在设置中切换到在线版本
             path = '/index_offline.html'
@@ -3737,6 +4704,64 @@ class TodoHandler(BaseHTTPRequestHandler):
         try:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+
+            # 摘要导出：POST /api/summary/export?format=docx|xlsx
+            # 客户端传入已筛选/排序/脱敏后的文档模型，服务端只做 OOXML 序列化并下发，
+            # 不读取 data.json、不参与数据锁与版本号，因此也不会影响同步。
+            if path == '/api/summary/export':
+                if summary_export is None:
+                    self.send_error_json('导出模块不可用', 500)
+                    return
+                query = urllib.parse.parse_qs(parsed.query)
+                fmt = (query.get('format') or [''])[0].lower()
+                if fmt not in ('docx', 'xlsx'):
+                    self.send_error_json('Unsupported format', 400)
+                    return
+                try:
+                    content_length = int(self.headers.get('Content-Length', 0))
+                except ValueError:
+                    content_length = 0
+                if content_length <= 0:
+                    self.send_error_json('Empty body', 400)
+                    return
+                if content_length > 10 * 1024 * 1024:
+                    self.send_error_json('Export data too large (max 10MB)', 413)
+                    return
+                body = self.rfile.read(content_length)
+                try:
+                    doc = json.loads(body.decode('utf-8'))
+                except Exception:
+                    self.send_error_json('Invalid JSON', 400)
+                    return
+                try:
+                    data = (summary_export.build_docx(doc) if fmt == 'docx'
+                            else summary_export.build_xlsx(doc))
+                except ValueError as e:
+                    self.send_error_json(str(e), 400)
+                    return
+                except Exception as e:
+                    print('Summary export error: %s' % str(e))
+                    sys.stdout.flush()
+                    self.send_error_json('Export failed', 500)
+                    return
+                filename = summary_export.safe_filename(
+                    (doc.get('meta') or {}).get('filenameBase'), fmt)
+                content_type = (
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                    if fmt == 'docx' else
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                )
+                fd, tmp_path = tempfile.mkstemp(prefix='tacklist-summary-', suffix='.' + fmt)
+                try:
+                    with os.fdopen(fd, 'wb') as f:
+                        f.write(data)
+                    self.send_file_download(tmp_path, filename, content_type)
+                finally:
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                return
 
             # 联系人头像上传：POST /api/people-avatar/<personId>
             # 裸 JPEG 字节体（客户端已用 canvas 压到 128×128 / q0.82），
@@ -4084,7 +5109,7 @@ class TodoHandler(BaseHTTPRequestHandler):
                 return
 
             # 背景图轮播：更新配置（立即生效）。body 可含 enabled/directory/interval/
-            # intervalUnit/order 任意子集，响应始终携带最新完整状态。
+            # intervalUnit/order/apiJsonPath 任意子集，响应始终携带最新完整状态。
             if path == '/api/bg-carousel/config':
                 content_length = int(self.headers.get('Content-Length', 0))
                 body = self.rfile.read(content_length)
@@ -4105,17 +5130,38 @@ class TodoHandler(BaseHTTPRequestHandler):
                     directory_changed = False
                     enabled_changed = False
                     interval_changed = False
+                    json_path_changed = False
+                    old_directory = bg_carousel_state.get('directory', '')
+                    was_api = _bg_is_api_url(old_directory)
                     if 'directory' in data:
-                        new_dir = str(data.get('directory') or '').strip()
-                        if new_dir and not os.path.isdir(new_dir):
-                            resp = _bg_carousel_public_state_locked()
-                            resp['success'] = False
-                            resp['reason'] = 'directory_not_found'
-                            self.send_json_response(resp)
-                            return
-                        if new_dir != bg_carousel_state.get('directory', ''):
-                            bg_carousel_state['directory'] = new_dir
+                        new_value = str(data.get('directory') or '').strip()
+                        # 同一个输入框：http(s):// 视为在线 API，其余视为本地目录
+                        if new_value:
+                            if _bg_is_api_url(new_value):
+                                if not _bg_api_valid_url(new_value):
+                                    resp = _bg_carousel_public_state_locked()
+                                    resp['success'] = False
+                                    resp['reason'] = 'api_url_invalid'
+                                    self.send_json_response(resp)
+                                    return
+                            elif not os.path.isdir(new_value):
+                                resp = _bg_carousel_public_state_locked()
+                                resp['success'] = False
+                                resp['reason'] = 'directory_not_found'
+                                self.send_json_response(resp)
+                                return
+                        if new_value != old_directory:
+                            bg_carousel_state['directory'] = new_value
                             directory_changed = True
+                    now_api = _bg_is_api_url(bg_carousel_state.get('directory', ''))
+                    # 老用户迁移：首次把输入从本地路径改为在线地址，且间隔仍是旧出厂值
+                    # 「30 分钟」时自动改为 1 天；其他自定义间隔保持不变。
+                    if now_api and not was_api and \
+                            bg_carousel_state.get('interval') == 30 and \
+                            bg_carousel_state.get('intervalUnit') == 'minutes':
+                        bg_carousel_state['interval'] = 1
+                        bg_carousel_state['intervalUnit'] = 'days'
+                        interval_changed = True
                     if 'enabled' in data:
                         new_enabled = bool(data.get('enabled'))
                         if new_enabled != bool(bg_carousel_state.get('enabled')):
@@ -4123,9 +5169,9 @@ class TodoHandler(BaseHTTPRequestHandler):
                             enabled_changed = True
                     if 'interval' in data:
                         try:
-                            new_interval = max(1, min(365, int(data.get('interval', 30))))
+                            new_interval = max(1, min(365, int(data.get('interval', 1))))
                         except (TypeError, ValueError):
-                            new_interval = 30
+                            new_interval = 1
                         if new_interval != bg_carousel_state.get('interval'):
                             bg_carousel_state['interval'] = new_interval
                             interval_changed = True
@@ -4138,23 +5184,35 @@ class TodoHandler(BaseHTTPRequestHandler):
                         new_order = data.get('order')
                         if new_order in ('sequential', 'random'):
                             bg_carousel_state['order'] = new_order
+                    if 'apiJsonPath' in data:
+                        new_path = str(data.get('apiJsonPath') or '').strip()
+                        if new_path != bg_carousel_state.get('apiJsonPath', ''):
+                            bg_carousel_state['apiJsonPath'] = new_path
+                            json_path_changed = True
 
                     now = time.time()
+                    if directory_changed or json_path_changed:
+                        # 地址/JSON 路径变化：让在途拉取结果失效，避免旧地址的图落地
+                        _bg_carousel_invalidate_api_fetch_locked()
                     if directory_changed:
                         if bg_carousel_state.get('enabled'):
-                            # 新目录：立即换图（从新目录第一张/随机一张开始）
+                            # 新目录/新地址：立即换图（在线 API 由后台线程拉取）
                             _bg_carousel_advance_locked()
                         else:
                             # 禁用状态下变更/清空目录（删除按钮）：仅持久化，不换图、不报错
                             _bg_carousel_save_locked()
+                    elif json_path_changed and now_api and bg_carousel_state.get('enabled'):
+                        _bg_carousel_advance_locked()
                     elif enabled_changed and bg_carousel_state.get('enabled'):
                         if bg_carousel_state.get('directory'):
-                            # 重新启用：当前图仍有效则原样重发，否则重新选图
+                            # 重新启用：当前图仍有效则原样重发，否则重新选图/拉取
                             _bg_carousel_advance_locked(keep_current=True)
                         else:
                             # 尚未配置目录：保持 no_directory 状态，由面板空目录提示引导
                             _bg_carousel_save_locked()
                     elif enabled_changed and not bg_carousel_state.get('enabled'):
+                        # 关闭轮播：在途拉取结果作废，避免关闭后突然换图
+                        _bg_carousel_invalidate_api_fetch_locked()
                         _bg_carousel_save_locked()
                     elif interval_changed and bg_carousel_state.get('enabled'):
                         # 间隔变更：以新间隔重启节奏
@@ -4217,6 +5275,142 @@ class TodoHandler(BaseHTTPRequestHandler):
                     )
                     self.server.shutdown()
                 threading.Thread(target=do_restart, daemon=True).start()
+                return
+
+            # 在线升级：服务端下载最新 Release 源码归档，覆盖程序文件后自动重启
+            if path == '/api/update/apply':
+                if not _update_request_allowed(self.headers):
+                    self.send_error_json('拒绝来自其他站点的升级请求', 403)
+                    return
+                if not UPDATE_LOCK.acquire(blocking=False):
+                    self.send_error_json('已有升级任务正在进行', 409)
+                    return
+                archive_path = ''
+                tmp_root = ''
+                try:
+                    # 前端不再发送请求体；若旧客户端带了 JSON，读掉避免污染 keep-alive 连接
+                    try:
+                        _body_len = int(self.headers.get('Content-Length', 0) or 0)
+                        if 0 < _body_len <= 64 * 1024:
+                            self.rfile.read(_body_len)
+                    except Exception:
+                        pass
+                    try:
+                        info = _check_update_info(force=True)
+                    except Exception as e:
+                        self.send_error_json('获取最新版本失败：%s' % str(e), 502)
+                        return
+                    if not info.get('hasUpdate'):
+                        self.send_error_json('当前已是最新版本 v%s' % APP_VERSION, 409)
+                        return
+                    try:
+                        archive_path = _download_update_archive(
+                            info.get('downloadUrl'), info.get('fallbackDownloadUrl') or '')
+                        tmp_root, extract_dir = _extract_update_archive(archive_path)
+                        root = _find_update_root(extract_dir)
+                        _validate_update_package(root)
+                        package_version = _read_package_version(root) or info.get('version') or ''
+                        backup_dir, file_count = _apply_update_package(root, package_version)
+                    except Exception as e:
+                        self.send_error_json('升级失败：%s' % str(e), 500)
+                        return
+                    self.send_json_response({
+                        'ok': True,
+                        'from': APP_VERSION,
+                        'to': package_version,
+                        'files': file_count,
+                        'backup': os.path.basename(backup_dir),
+                        'previousStart': SERVER_STARTED_AT,
+                    })
+                    _schedule_update_restart(self.server)
+                finally:
+                    if archive_path:
+                        try:
+                            os.remove(archive_path)
+                        except OSError:
+                            pass
+                    if tmp_root:
+                        shutil.rmtree(tmp_root, ignore_errors=True)
+                    UPDATE_LOCK.release()
+                return
+
+            # 离线升级：前端上传 zip/tar 更新包（裸字节体，文件名走 query）
+            if path == '/api/update/upload':
+                if not _update_request_allowed(self.headers):
+                    self.send_error_json('拒绝来自其他站点的升级请求', 403)
+                    return
+                if not UPDATE_LOCK.acquire(blocking=False):
+                    self.send_error_json('已有升级任务正在进行', 409)
+                    return
+                query = urllib.parse.parse_qs(parsed.query)
+                filename = (query.get('filename') or [''])[0]
+                tmp_path = ''
+                tmp_root = ''
+                try:
+                    try:
+                        content_length = int(self.headers.get('Content-Length', 0) or 0)
+                    except ValueError:
+                        content_length = 0
+                    if content_length <= 0:
+                        self.send_error_json('更新包为空', 400)
+                        return
+                    if content_length > UPDATE_MAX_ARCHIVE_BYTES:
+                        self.send_error_json('更新包过大（上限 300MB）', 413)
+                        return
+                    lower = filename.lower()
+                    suffix = '.zip'
+                    if lower.endswith('.tar.gz') or lower.endswith('.tgz'):
+                        suffix = '.tar.gz'
+                    elif lower.endswith('.tar'):
+                        suffix = '.tar'
+                    fd, tmp_path = tempfile.mkstemp(prefix='tacklist-update-upload-', suffix=suffix)
+                    with os.fdopen(fd, 'wb') as out:
+                        remaining = content_length
+                        while remaining > 0:
+                            chunk = self.rfile.read(min(256 * 1024, remaining))
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                            remaining -= len(chunk)
+                    if remaining > 0:
+                        self.send_error_json('更新包上传不完整', 400)
+                        return
+                    try:
+                        tmp_root, extract_dir = _extract_update_archive(tmp_path)
+                        root = _find_update_root(extract_dir)
+                        _validate_update_package(root)
+                        package_version = _read_package_version(root)
+                        if not package_version:
+                            self.send_error_json('更新包缺少版本信息（APP_VERSION），请使用官方 Release 源码包', 400)
+                            return
+                        cur_v = _version_tuple(APP_VERSION)
+                        pkg_v = _version_tuple(package_version)
+                        if cur_v and pkg_v and pkg_v < cur_v:
+                            self.send_error_json(
+                                '更新包版本 v%s 低于当前版本 v%s，已拒绝降级' % (package_version, APP_VERSION), 409)
+                            return
+                        backup_dir, file_count = _apply_update_package(root, package_version)
+                    except Exception as e:
+                        self.send_error_json('升级失败：%s' % str(e), 500)
+                        return
+                    self.send_json_response({
+                        'ok': True,
+                        'from': APP_VERSION,
+                        'to': package_version,
+                        'files': file_count,
+                        'backup': os.path.basename(backup_dir),
+                        'previousStart': SERVER_STARTED_AT,
+                    })
+                    _schedule_update_restart(self.server)
+                finally:
+                    if tmp_path:
+                        try:
+                            os.remove(tmp_path)
+                        except OSError:
+                            pass
+                    if tmp_root:
+                        shutil.rmtree(tmp_root, ignore_errors=True)
+                    UPDATE_LOCK.release()
                 return
 
             if path == '/api/pomodoro/start':
@@ -5176,6 +6370,13 @@ def main():
 
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
+
+    # 升级后的新进程已成功启动：清掉标记，watchdog 据此确认无需回滚
+    try:
+        if os.path.exists(UPDATE_MARKER_FILE):
+            os.remove(UPDATE_MARKER_FILE)
+    except OSError:
+        pass
 
     try:
         httpd.serve_forever()
