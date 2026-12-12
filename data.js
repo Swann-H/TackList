@@ -262,14 +262,92 @@ function getHolidayInfo(dateStr) {
     return null;
 }
 
+// ==================== 工作日模式（双休/单休/大小周/自定义周期） ====================
+// 判定总口径：holidayData（节假日/调休）恒优先 → 未覆盖日期按 settings.workdayMode 推导。
+// 全系统禁止再用 getDay() 直接判周末，一律走 isWorkday()。
+
+function getWorkdayMode() {
+    const m = (typeof settings !== 'undefined' && settings.workdayMode) ? settings.workdayMode : null;
+    return (m && typeof m === 'object') ? m : { type: 'double', restDay: 0, anchorDate: '', custom: { n: '', m: '', startDate: '' } };
+}
+
+// 模式参数是否完整可用（不完整 = 该模式暂不生效，回退双休判定）
+function isValidWorkdayMode(m) {
+    if (!m || typeof m !== 'object') return false;
+    if (m.type === 'double') return true;
+    if (m.type === 'single') return Number.isInteger(m.restDay) && m.restDay >= 0 && m.restDay <= 6;
+    if (m.type === 'alternating') {
+        if (!(Number.isInteger(m.restDay) && m.restDay >= 0 && m.restDay <= 6)) return false;
+        return !!(m.anchorDate && /^\d{4}-\d{2}-\d{2}$/.test(m.anchorDate));
+    }
+    if (m.type === 'custom') {
+        const c = m.custom || {};
+        const n = parseInt(c.n, 10), mm = parseInt(c.m, 10);
+        return n >= 1 && n <= 31 && mm >= 1 && mm <= 31 && !!(c.startDate && /^\d{4}-\d{2}-\d{2}$/.test(c.startDate));
+    }
+    return false;
+}
+
+// 大小周：date 所在周是否为「大周」（锚点周记为大周，按周差奇偶推算）
+function isBigWeek(date) {
+    const m = getWorkdayMode();
+    if (m.type !== 'alternating' || !isValidWorkdayMode(m)) return null;
+    const wsMonday = (typeof settings !== 'undefined' && settings.weekStart === 'monday');
+    const anchorWeek = getWeekStartDate(new Date(m.anchorDate + 'T00:00:00'), wsMonday);
+    const targetWeek = getWeekStartDate(date, wsMonday);
+    const diff = Math.round((targetWeek.getTime() - anchorWeek.getTime()) / (7 * 86400000));
+    return ((diff % 2) + 2) % 2 === 0;   // 偶数周差 = 与锚点同类 = 大周
+}
+
+// 仅按模式推导（不含 holidayData）；模式无效时按双休
+function isWorkdayInMode(date) {
+    const m = getWorkdayMode();
+    if (!isValidWorkdayMode(m)) {
+        const day = date.getDay();
+        return day !== 0 && day !== 6;
+    }
+    const day = date.getDay();
+    if (m.type === 'single') {
+        return day !== m.restDay;
+    }
+    if (m.type === 'alternating') {
+        // 小周仅休所选日一天；大周休所选日的前一天 + 所选日（连休两天）。
+        // 例：所选休息日为周日 → 小周休周日，大周休周六日。
+        if (day === m.restDay) return false;
+        if (day === (m.restDay + 6) % 7) return !isBigWeek(date);   // 仅大周休所选日的前一天
+        return true;
+    }
+    if (m.type === 'custom') {
+        // 上N休M：周期自 startDate 起双向无限延伸（开启日期之前的日期按周期回推）
+        const c = m.custom;
+        const n = parseInt(c.n, 10);
+        const total = n + parseInt(c.m, 10);
+        const base = new Date(c.startDate + 'T00:00:00');
+        base.setHours(0, 0, 0, 0);
+        const cur = new Date(date);
+        cur.setHours(0, 0, 0, 0);
+        let diff = Math.floor((cur.getTime() - base.getTime()) / 86400000);
+        diff = ((diff % total) + total) % total;
+        return diff < n;
+    }
+    const d = date.getDay();
+    return d !== 0 && d !== 6;
+}
+
+// 保存工作日模式：写 settings 并失效周视图缓存（工作周列集合由 isWorkday 推导，必须联动）
+function saveWorkdayMode(mode) {
+    settings.workdayMode = mode;
+    if (typeof invalidateWeekViewCache === 'function') invalidateWeekViewCache();
+    if (typeof saveData === 'function') saveData();
+}
+
 function isWorkday(date) {
     const dateStr = formatDate(date);
     const info = getHolidayInfo(dateStr);
     if (info) {
         return info.type === 'work';
     }
-    const day = date.getDay();
-    return day !== 0 && day !== 6;
+    return isWorkdayInMode(date);
 }
 
 function findFirstWorkdayOfWeek(weekStart) {
@@ -310,14 +388,27 @@ function isLastWorkdayOfCycle(date) {
 }
 
 /**
+ * 周期搜索默认上限：自定义周期模式下按 N+M 动态放大（再留 7 天余量），
+ * 避免上1休10这类长休息周期在 14 天窗口内找不到「周期末日」。
+ */
+function getWorkdayCycleSearchLimit() {
+    const m = getWorkdayMode();
+    if (m.type === 'custom' && isValidWorkdayMode(m)) {
+        const total = parseInt(m.custom.n, 10) + parseInt(m.custom.m, 10);
+        return Math.max(14, total + 7);
+    }
+    return 14;
+}
+
+/**
  * 从 `fromDate` 之后找到第一个「工作周期的最后一个工作日」。
  *
  * @param {Date} fromDate - 起始日期（不含当天）
- * @param {number} [maxDays=14] - 向后搜索天数上限
+ * @param {number} [maxDays] - 向后搜索天数上限；缺省按工作日模式动态取值（自定义周期放大到 N+M+7）
  * @returns {Date} 命中的日期（00:00）；未找到时回退为 fromDate + 1 天
  */
 function findNextLastWorkdayOfCycle(fromDate, maxDays) {
-    const limit = typeof maxDays === 'number' ? maxDays : 14;
+    const limit = typeof maxDays === 'number' ? maxDays : getWorkdayCycleSearchLimit();
     const cursor = new Date(fromDate);
     cursor.setHours(0, 0, 0, 0);
     for (let i = 0; i < limit; i++) {
@@ -326,10 +417,64 @@ function findNextLastWorkdayOfCycle(fromDate, maxDays) {
             return new Date(cursor);
         }
     }
-    // 数据异常（如两周内完全没有休息日）时的兜底：推进一天，避免死循环
+    // 数据异常（如窗口内完全没有休息日）时的兜底：推进一天，避免死循环
     const fallback = new Date(fromDate);
     fallback.setDate(fallback.getDate() + 1);
     return fallback;
+}
+
+/**
+ * 从 `fromDate` 起（含当天）找到第一个「周期末日」。
+ * 今天本身是周期末 → 返回今天；否则向后找下一个。
+ * 供倒计时 weeklyLastWorkday 与任务快捷项共用。
+ */
+function findNextCycleEndIncl(fromDate) {
+    const base = new Date(fromDate);
+    base.setHours(0, 0, 0, 0);
+    if (isLastWorkdayOfCycle(base)) return new Date(base);
+    return findNextLastWorkdayOfCycle(base);
+}
+
+/**
+ * `ref` 当天（含）之前最近一个「已完结工作段」的最后一个工作日。
+ * ref 在工作段中段 → 返回上一段末日；ref 即周期末 → 返回 ref 本身；ref 在休息段 → 上一段末日。
+ */
+function findCycleEndOnOrBefore(ref) {
+    const limit = getWorkdayCycleSearchLimit();
+    const d = new Date(ref);
+    d.setHours(0, 0, 0, 0);
+    for (let i = 0; i < limit; i++) {
+        if (isLastWorkdayOfCycle(d)) return new Date(d);
+        d.setDate(d.getDate() - 1);
+    }
+    return null;
+}
+
+/**
+ * 「当前所处工作周期的最后一个工作日」：
+ *   今天是工作日 → 本工作段的末日（含今天）；今天是休息日 → 下一个工作段的末日。
+ */
+function getNextCycleEnd(now) {
+    const base = new Date(now);
+    base.setHours(0, 0, 0, 0);
+    if (isWorkday(base)) {
+        const from = new Date(base);
+        from.setDate(from.getDate() - 1);   // 含今天向后找
+        return findNextLastWorkdayOfCycle(from);
+    }
+    return findNextLastWorkdayOfCycle(base);
+}
+
+/**
+ * 「上一个已完结周期的最后一个工作日」：
+ * 今天本身是周期末时取再上一段，否则取最近一段已完结周期的末日。
+ */
+function getPrevCycleEnd(now) {
+    const base = new Date(now);
+    base.setHours(0, 0, 0, 0);
+    const from = new Date(base);
+    if (isLastWorkdayOfCycle(base)) from.setDate(from.getDate() - 1);
+    return findCycleEndOnOrBefore(from);
 }
 
 /**
@@ -930,6 +1075,11 @@ const DEFAULT_SETTINGS = {
     // 视图右上角操作按钮顺序（从左到右，不含「更多」）；所有按钮固定启用，仅支持排序
     viewActionOrder: VIEW_ACTION_DEFAULT_ORDER.slice(),
     weekStart: 'monday',
+    // 工作日模式：double=双休（默认）| single=单休 | alternating=大小周 | custom=自定义周期（上N休M）
+    // 判定优先级：holidayData（法定节假日/调休）恒优先，未覆盖的日期才按本模式推导；
+    // 大小周语义：小周仅休所选日一天，大周休前一天与所选日连休两天（restDay = 小周休息日）；
+    // 模式参数不完整（如自定义周期未指定开启日期）时该模式暂不生效，回退双休判定。
+    workdayMode: { type: 'double', restDay: 0, anchorDate: '', custom: { n: '', m: '', startDate: '' } },
     showCompleted: true,
     showLunar: true,
     noDateTaskPosition: 'last',

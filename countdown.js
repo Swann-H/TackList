@@ -254,6 +254,12 @@ function getNextCountdownDate(dateStr, repeat, extra) {
         }
 
         case 'weeklyLastWorkday': {
+            // 周期结算：从 base（含）起找第一个「当天上班且次日休息」的日子；
+            // 搜索上限随工作日模式动态放大（自定义周期长休息不再漏判）。
+            if (typeof findNextCycleEndIncl === 'function') {
+                const e = findNextCycleEndIncl(base);
+                return e || anchor;
+            }
             const c = new Date(base);
             for (let i = 0; i < 40; i++) {
                 if (isLastWorkdayOfCycle(c)) return c;

@@ -1,7 +1,8 @@
 /**
  * 版本显示与升级交互。
  * - 在线版：进入「设置 → 关于」时自动检查 Gitee（GitHub 兜底）最新 Release，可一键升级；
- * - 离线版：单击关于页版本号区域，导入 zip / tar 更新包。
+ *   单击「有新版本」徽章展开更新框，状态只显示"发现新版本 vX.Y.Z"，Release 说明以 Markdown 渲染展示；
+ * - 离线版：鼠标悬浮关于页版本卡显示上传按钮，导入 zip / tar 更新包。
  * 实际的下载 / 解压 / 覆盖 / 备份回滚 / 重启都由本地服务端完成，前端只做交互与重连。
  */
 (function () {
@@ -78,10 +79,11 @@
         }
     }
 
-    // 点击徽章：有更新 → 展开/收起更新框；已是最新或检查失败 → 重新检查
+    // 点击徽章：有更新 → 展开/收起更新框（渲染更新说明）；已是最新或检查失败 → 重新检查
     function onUpdateBadgeClick() {
         if (!IS_ONLINE || _checking || _applying) return;
         if (!_lastCheckFailed && _latestInfo && _latestInfo.hasUpdate) {
+            _renderUpdateNotes();
             toggleUpdatePanel();
             return;
         }
@@ -93,8 +95,45 @@
         if (btn) btn.classList.toggle('hidden', !show);
     }
 
-    function _sourceLabel(source) {
-        return source === 'gitee' ? 'Gitee' : 'GitHub';
+    function _setNotesVisible(show) {
+        var wrap = _byId('update-notes-wrap');
+        if (wrap) wrap.classList.toggle('hidden', !show);
+    }
+
+    // markdown.js 未加载时的兜底转义（正常情况 markdown.js 先于 updater.js 加载）
+    function _notesEscape(str) {
+        return String(str == null ? '' : str).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    // Release 说明 → HTML：复用 markdown.js 的块解析与块渲染（readOnly 纯展示），
+    // 行内链接/图片走其白名单，与详情面板备注渲染同源同规则。
+    function _renderNotesHtml(notes) {
+        var source = String(notes == null ? '' : notes).replace(/\r\n?/g, '\n').trim();
+        if (!source) return '';
+        if (typeof mdParseBlocks !== 'function' || typeof mdRenderBlock !== 'function') {
+            // 兜底：按纯文本渲染（转义 + 保留换行）
+            return '<div class="md-p md-p-line">' + _notesEscape(source).replace(/\n/g, '<br>') + '</div>';
+        }
+        return mdParseBlocks(source).map(function (block) {
+            return mdRenderBlock(block, source, { readOnly: true });
+        }).join('');
+    }
+
+    // 把 _latestInfo.notes 渲染进「更新内容」区；无内容则整体隐藏
+    function _renderUpdateNotes() {
+        var content = _byId('update-notes-content');
+        if (!content) return;
+        var notes = _latestInfo && typeof _latestInfo.notes === 'string' ? _latestInfo.notes : '';
+        var html = _renderNotesHtml(notes);
+        if (!html) {
+            _setNotesVisible(false);
+            content.innerHTML = '';
+            return;
+        }
+        content.innerHTML = html;
+        _setNotesVisible(true);
     }
 
     // 关于页的版本号以后端 APP_VERSION 为单一事实来源，避免升级后与页面硬编码不一致
@@ -119,6 +158,7 @@
         _aboutCheckStarted = true;
         _setBusy(true);
         _setApplyVisible(false);
+        _setNotesVisible(false);
         _setBadge('检查中…', 'busy');
         _setStatus('正在从 Gitee / GitHub 检查新版本…', 'muted');
         var url = '/api/update/check' + (userInitiated ? '?force=1' : '');
@@ -140,8 +180,8 @@
                 if (data.hasUpdate) {
                     // 默认不展开更新框，只把徽章变成"有新版本"，由用户点击展开
                     _setBadge('有新版本', 'accent');
-                    _setStatus('发现新版本 v' + data.latest + '（当前 v' + data.current +
-                        '，来源 ' + _sourceLabel(data.source) + '）', 'accent');
+                    _setStatus('发现新版本 v' + data.latest, 'accent');
+                    _renderUpdateNotes();
                     _setApplyVisible(true);
                     if (userInitiated && typeof showToast === 'function') {
                         showToast('发现新版本 v' + data.latest, 'info');
@@ -227,14 +267,14 @@
     function applyAppUpdate() {
         if (!IS_ONLINE || _applying) return;
         if (!_latestInfo || !_latestInfo.hasUpdate) return;
-        var message = '将下载并安装 v' + _latestInfo.latest + '（来源 ' + _sourceLabel(_latestInfo.source) +
-            '），覆盖程序文件；data.json、附件、备份与设置会自动保留。' +
-            '安装后服务会自动重启（进行中的番茄计时会中断），是否继续？';
+        // 多行文案走 <br>（showConfirmToast 的 html:true 渲染原始 HTML，此处为静态文案无注入风险）
+        var message = '确认升级？<br>将会重启服务，进行中的番茄计时将会中断。';
         if (typeof showConfirmToast === 'function') {
             showConfirmToast(message, function () { _doApplyUpdate(); }, function () {}, {
+                html: true,
                 confirmLabel: '升级', cancelLabel: '取消'
             });
-        } else if (window.confirm(message)) {
+        } else if (window.confirm('确认升级？\n将会重启服务，进行中的番茄计时将会中断。')) {
             _doApplyUpdate();
         }
     }
@@ -280,13 +320,14 @@
             if (typeof showToast === 'function') showToast('更新包过大（上限 300MB）', 'warning');
             return;
         }
-        var message = '将用「' + file.name + '」覆盖程序文件；data.json、附件、备份与设置会自动保留。' +
-            '安装后服务会自动重启（进行中的番茄计时会中断），是否继续？';
+        // 多行文案走 <br>（showConfirmToast 的 html:true 渲染原始 HTML，此处为静态文案无注入风险）
+        var message = '确认升级？<br>将会重启服务，进行中的番茄计时将会中断。';
         if (typeof showConfirmToast === 'function') {
             showConfirmToast(message, function () { _uploadOfflineUpdate(file); }, function () {}, {
+                html: true,
                 confirmLabel: '升级', cancelLabel: '取消'
             });
-        } else if (window.confirm(message)) {
+        } else if (window.confirm('确认升级？\n将会重启服务，进行中的番茄计时将会中断。')) {
             _uploadOfflineUpdate(file);
         }
     }
@@ -332,18 +373,16 @@
     }
 
     function _bindOfflineUpload() {
-        var card = _byId('about-version-card');
+        var btn = _byId('offline-upload-btn');
         var input = _byId('offline-update-input');
-        if (!card || !input) return;
-        card.addEventListener('click', function () {
-            if (!_applying) input.click();
-        });
-        card.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
+        if (!input) return;
+        // 版本卡本身不再可点；上传按钮默认隐藏，悬浮版本卡时显示（CSS 控制），点击弹出文件选择
+        if (btn) {
+            btn.addEventListener('click', function (e) {
+                e.stopPropagation();
                 if (!_applying) input.click();
-            }
-        });
+            });
+        }
         input.addEventListener('change', function () { _onOfflineFileChosen(input); });
     }
 

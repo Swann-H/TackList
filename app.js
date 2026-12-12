@@ -857,6 +857,11 @@ function openSettingsModal() {
         renderTaskTemplatesSettingsEntry();
     }
 
+    // 工作日模式（设置面板「节假日与调休」内）：回填模式下拉与子设置（重置编辑态）
+    if (typeof renderWorkdaySubSettings === 'function') {
+        renderWorkdaySubSettings(true);
+    }
+
     // 页面切换过渡动画：中性浮现（fx-feature 开启时播放，与番茄专注等页面共用开关）
     _fxOpenModal('settings-modal');
 
@@ -1942,6 +1947,29 @@ function saveSettings(silent) {
     // 应用视图自定义临时状态（完全延迟保存：点保存时才生效）
     applyVCFromTemp();
     applyVAFromTemp();
+
+    // 工作日模式：自定义周期的完整性校验与生效统一在「保存设置」时进行
+    // （其余模式切换即时保存；weekStart 变更后星期胶囊排布也在此同步刷新）
+    (function () {
+        const sel = document.getElementById('workday-mode-select');
+        if (sel && sel.value === 'custom' && typeof getWorkdayMode === 'function' && typeof saveWorkdayMode === 'function') {
+            const m = getWorkdayMode();
+            const c = (m.custom && typeof m.custom === 'object') ? m.custom : {};
+            const _wn = parseInt(c.n, 10);
+            const _wm = parseInt(c.m, 10);
+            const complete = _wn >= 1 && _wn <= 31 && _wm >= 1 && _wm <= 31 &&
+                !!(c.startDate && /^\d{4}-\d{2}-\d{2}$/.test(c.startDate));
+            if (complete && m.type !== 'custom') {
+                // 参数补齐：保存并生效
+                saveWorkdayMode(Object.assign({}, m, { type: 'custom' }));
+            } else if (!complete) {
+                // 参数不完整：不切换生效模式，弹错误说明理由
+                showToast('自定义周期设置不完整：请填写上N休M天数和周期开启日期，该模式暂未生效', 'error');
+            }
+        }
+        if (typeof renderWorkdaySubSettings === 'function') renderWorkdaySubSettings();
+    })();
+
     // 视图操作按钮数量可能已变更，立即重算右上角溢出
     if (typeof applyHeaderActionOverflow === 'function') applyHeaderActionOverflow();
     // 投影开关/窗口可能已变更，先失效缓存再重绘

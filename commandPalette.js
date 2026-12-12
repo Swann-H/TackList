@@ -490,7 +490,7 @@ function findCommandPaletteCandidateToken(value, cursor) {
         const end = start + m[0].length;
         if (m[1] === '*' && !_isTemplateTokenAtStart(value, start)) continue;
         // @ 前仅排除英文/数字（邮箱 a@b.com、URL 等）；中文正文或标点后紧跟 @ 也允许弹候选，
-        // 选中时由 applyCommandPaletteCandidate 自动补前导空格，满足全局提及语法（@ 前须为空白）
+        // 选中后由 applyCommandPaletteCandidate 保持「文本 @」的既有写法（自动补前导空格）
         if (m[1] === '@' && start > 0 && /[A-Za-z0-9._%+-]/.test(value[start - 1])) continue;
         if (cursor > start && cursor <= end) {
             const type = m[1] === '~' ? 'list'
@@ -761,8 +761,8 @@ function applyCommandPaletteCandidate(idx) {
             _cpDelToken = null;
         } else {
             person.lastUsedAt = Date.now();
-            // 全局提及语法要求 @ 前为行首/空白：用户在「文本@」这类紧贴写法下选中联系人时，
-            // 自动补一个前导空格（不改变已合规的「文本 @」写法）
+            // 「文本@」这类紧贴写法下选中联系人时仍自动补一个前导空格，
+            // 保持与既有「文本 @」写法一致（全局提及语法本身已支持文本紧贴 @）
             const lead = (c.start > 0 && !/\s/.test(pv.charAt(c.start - 1))) ? ' ' : '';
             const insert = '@' + person.name + ' ';
             input.value = pv.slice(0, c.start) + lead + insert + pv.slice(c.end);
@@ -861,8 +861,8 @@ function findCommandPaletteChunks(value) {
     const tokenRe = /([~#*@])([^\s|!]+)/g; // ~清单 / #标签 / *模板 / @联系人（! 已被优先级提取，不并入 token 名）
     while ((m = tokenRe.exec(value)) !== null) {
         if (m[1] === '*' && !_isTemplateTokenAtStart(value, m.index)) continue;
-        // @ 前必须是行首或空白：邮箱等场景不当作可整删的提及块
-        if (m[1] === '@' && m.index > 0 && !/\s/.test(value[m.index - 1])) continue;
+        // @ 前紧贴 ASCII 词字符（邮箱等）时不当作可整删的提及块；中文/标点后紧跟 @ 同样视为提及
+        if (m[1] === '@' && m.index > 0 && /[A-Za-z0-9_.+\-\\]/.test(value[m.index - 1])) continue;
         // `~` 夹在两个日期之间时是区间分隔符，不是清单前缀
         if (m[1] === '~' && nlpIsDateRangeTilde(value, m.index)) continue;
         take(m.index, m.index + m[0].length);
@@ -1896,6 +1896,46 @@ function parseNLPDate(text) {
     // 本周一（以周一为一周之始，与区间/单日期共用同一基准）
     const _thisMonday = () => _addDays(_todayStart, -((_todayStart.getDay() + 6) % 7));
 
+    // 「周末」按工作日模式解析（决策：跟随模式，不再固定周六~周日）。
+    // 返回 { start, span }：start=休息段首日、span=连续休息天数（闭区间 start..start+span-1）。
+    // off = 0(本周/本)/1(下周)/2(下下周)；自定义周期无周对齐 → 走「第 N 个即将到来的连续休息段」。
+    const _resolveModeWeekend = (off) => {
+        const mode = (typeof getWorkdayMode === 'function') ? getWorkdayMode() : { type: 'double' };
+        const valid = (typeof isValidWorkdayMode === 'function') ? isValidWorkdayMode(mode) : false;
+        const t = valid ? mode.type : 'double';
+        if (t === 'custom') {
+            // 自定义周期：从今天起找第 (off+1) 个连续休息段
+            let cursor = new Date(_todayStart);
+            let found = null;
+            for (let i = 0; i <= off; i++) {
+                let d = new Date(cursor);
+                if (!isWorkday(d)) {
+                    while (!isWorkday(_addDays(d, -1))) d = _addDays(d, -1);   // 回溯到段首
+                } else {
+                    let guard = 0;
+                    while (isWorkday(d) && guard++ < 400) d = _addDays(d, 1);  // 下一个休息日 = 段首
+                }
+                let span = 0, c = new Date(d);
+                while (!isWorkday(c) && span < 60) { span++; c = _addDays(c, 1); }
+                found = { start: d, span: Math.max(span, 1) };
+                cursor = _addDays(d, span);   // 跳过本段，找下一段
+            }
+            return found;
+        }
+        const weekMonday = _addDays(_thisMonday(), off * 7);
+        if (t === 'single') {
+            const rd = mode.restDay || 0;
+            return { start: _addDays(weekMonday, (rd + 6) % 7), span: 1 };
+        }
+        if (t === 'alternating') {
+            const big = (typeof isBigWeek === 'function') ? isBigWeek(_addDays(weekMonday, 3)) : null;
+            const rd = mode.restDay || 0;
+            if (big === true) return { start: _addDays(weekMonday, (rd + 6) % 7), span: 2 };  // 大周：休前一天 + 所选日，连休两天
+            return { start: _addDays(weekMonday, (rd + 6) % 7), span: 1 };                    // 小周：仅休所选日一天
+        }
+        return { start: _addDays(weekMonday, 5), span: 2 };                                  // 双休：周六~周日
+    };
+
     // --- 重复规则解析（优先级最高，先匹配） ---
     let m;
     m = remaining.match(/每个工作日/);
@@ -2064,14 +2104,12 @@ function parseNLPDate(text) {
                 if (!anchor && d < _todayStart) d.setMonth(d.getMonth() + 1);
                 return { date: d, kind: anchor ? 'dayAnchored' : 'month' };
             }
-            // 周末：以周六为起点（单独使用时再补周日为区间末日）
+            // 周末：按工作日模式解析（双休→周六~周日；单休→仅所选休息日；
+            // 大小周→按目标周实际大小；自定义周期→第 N 个连续休息段）
             if ((mm = s.match(/^(本|这|下|下下)?周末$/))) {
                 const off = mm[1] === '下' ? 1 : (mm[1] === '下下' ? 2 : 0);
-                const dow = _todayStart.getDay();
-                if (!mm[1] && (dow === 6 || dow === 0)) {
-                    return { date: _addDays(_todayStart, dow === 0 ? -1 : 0), kind: 'weekend' };
-                }
-                return { date: _addDays(_thisMonday(), off * 7 + 5), kind: 'weekend' };
+                const wr = _resolveModeWeekend(off);
+                if (wr) return { date: wr.start, kind: 'weekend', weekendSpan: wr.span };
             }
             const relMap = { '大前天': -3, '前天': -2, '前日': -2, '昨天': -1, '昨日': -1, '今天': 0, '今日': 0, '明天': 1, '明日': 1, '后天': 2, '后日': 2, '大后天': 3 };
             if (relMap[s] !== undefined) {
@@ -2140,7 +2178,9 @@ function parseNLPDate(text) {
                     // 周末例外：周六到周六仍按周六~周日算
                     if (endInfo.kind !== 'weekend') end = null;
                 }
-                if (end && endInfo.kind === 'weekend' && startInfo.kind === 'weekend') end = _addDays(start, 1);
+                // 周末例外：「本周末到下周末」按起点侧的休息段长度收尾（双休=周六~周日，
+                // 单休=单日；跨度随工作日模式变化）
+                if (end && endInfo.kind === 'weekend' && startInfo.kind === 'weekend') end = _addDays(start, (startInfo.weekendSpan || 2) - 1);
             }
             if (end) {
                 date = startInfo.date;
@@ -2163,19 +2203,18 @@ function parseNLPDate(text) {
         }
     }
 
-    // --- 周末（单独出现）：周六 → 周日 的全天区间 ---
+    // --- 周末（单独出现）：按工作日模式解析的休息日区间 ---
     if (!date) {
         m = remaining.match(/(本|这|下|下下)?周末/);
         if (m) {
             const off = m[1] === '下' ? 1 : (m[1] === '下下' ? 2 : 0);
-            const dow = _todayStart.getDay();
-            let start;
-            if (!m[1] && (dow === 6 || dow === 0)) start = _addDays(_todayStart, dow === 0 ? -1 : 0);
-            else start = _addDays(_thisMonday(), off * 7 + 5);
-            date = start;
-            dateRangeEnd = _addDays(start, 1);
-            matches.push(m[0]);
-            remaining = remaining.replace(m[0], ' ');
+            const wr = _resolveModeWeekend(off);
+            if (wr) {
+                date = wr.start;
+                dateRangeEnd = _addDays(wr.start, wr.span - 1);
+                matches.push(m[0]);
+                remaining = remaining.replace(m[0], ' ');
+            }
         }
     }
 

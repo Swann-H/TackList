@@ -764,6 +764,55 @@ function showToast(message, type = 'info', customDuration = null, title = null) 
     });
 }
 
+// ==================== 隐藏 iframe 打印（摘要 / 任务导出共用） ====================
+// 在隐藏 iframe 中写入打印页 HTML 并调起浏览器打印，用户可在打印对话框中选择「另存为 PDF」。
+// 受限浏览器（移动端等）回退到新窗口承载打印页；两种路径都带自动清理，避免残留 iframe。
+function printHtmlInHiddenIframe(html, frameId, fallbackMessage) {
+    let iframe = document.getElementById(frameId);
+    if (iframe) iframe.remove();
+    iframe = document.createElement('iframe');
+    iframe.id = frameId;
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none;';
+    document.body.appendChild(iframe);
+
+    const win = iframe.contentWindow;
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+
+    const cleanup = function () {
+        setTimeout(function () { if (iframe.parentNode) iframe.remove(); }, 500);
+    };
+    const trigger = function () {
+        try {
+            win.focus();
+            win.print();
+            try { win.addEventListener('afterprint', cleanup, { once: true }); }
+            catch (e) { setTimeout(cleanup, 60000); }
+        } catch (e) {
+            cleanup();
+            // 移动端 / 受限浏览器回退：新窗口承载打印页
+            try {
+                const popup = window.open('', '_blank');
+                if (popup) {
+                    popup.document.open();
+                    popup.document.write(html);
+                    popup.document.close();
+                    setTimeout(function () {
+                        try { popup.focus(); popup.print(); } catch (err) { /* 用户手动打印 */ }
+                    }, 300);
+                    return;
+                }
+            } catch (err) { /* 弹窗被拦截，走下方提示 */ }
+            if (fallbackMessage) showToast(fallbackMessage, 'error');
+        }
+    };
+    if (win.document.readyState === 'complete') setTimeout(trigger, 150);
+    else iframe.onload = function () { setTimeout(trigger, 150); };
+    setTimeout(cleanup, 120000); // 兜底清理，避免用户取消打印后残留隐藏 iframe
+}
+
 // 带动作按钮的 Toast（精简单行版）：FR-01 撤销入口
 // 设计意图：它是「可操作提示」而不是「状态播报」，视觉权重应当低于 showToast。
 //   砍掉大图标 / 大写状态标题 / 倒计时条，只保留单行「文本 + 撤销按钮」，
@@ -4197,8 +4246,10 @@ function _maskMentionCodeRegions(text) {
     return s;
 }
 
-// 提及定位正则：@ 前为行首/空白（排除邮箱）；名字最长匹配优先；后随字符不得是字母/数字/汉字
-// （等价于「空白、中英文标点或行尾」）。含归档成员与全部别名；忽略大小写。
+// 提及定位正则：@ 前为行首/空白/中文等非 ASCII 字符（支持「要和@张三对接」）；
+// 紧贴 ASCII 词字符（字母/数字、邮箱常见符号、反斜杠转义）时不识别，排除邮箱误判；
+// 名字最长匹配优先；后随字符不得是字母/数字/汉字（等价于「空白、中英文标点或行尾」）。
+// 含归档成员与全部别名；忽略大小写。
 // onlyName 可为字符串或字符串数组（改名时传入旧正名+旧别名）。
 function buildPeopleMentionRegex(onlyName) {
     let names;
@@ -4211,7 +4262,7 @@ function buildPeopleMentionRegex(onlyName) {
     }
     names = Array.from(new Set(names)).sort(function (a, b) { return b.length - a.length; });
     if (!names.length) return null;
-    return new RegExp('(^|\\s)@(' + names.map(_escapeRegExp).join('|') + ')(?![\\w\\u4e00-\\u9fff])', 'gi');
+    return new RegExp('(^|[^A-Za-z0-9_.+\\-\\\\])@(' + names.map(_escapeRegExp).join('|') + ')(?![\\w\\u4e00-\\u9fff])', 'gi');
 }
 
 // 解析正文提及 → [{ id, name, start, end }]（start/end 为含 @ 的原文偏移）

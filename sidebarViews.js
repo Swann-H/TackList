@@ -1208,6 +1208,8 @@ let _sidebarIndicatorVisible = false;
 function _updateSidebarIndicator() {
     const scroll = document.getElementById('sidebar-scroll');
     if (!scroll) return;
+    // 同步更新高亮项边缘钉住副本（独立于指示条：关闭「界面交互动效」时依旧生效）
+    _updateSidebarActivePin();
     // 以 body.fx-smooth 为准（与 CSS 同口径）：设置项若已开启但 body 类尚未同步
     // （启动早期 applyDisplaySettings 之前），此时建立指示条会因缺少层级样式而压住文字
     const smoothFx = typeof settings !== 'undefined' && settings.smoothAnimations === true
@@ -1263,6 +1265,205 @@ function _updateSidebarIndicator() {
         pill.classList.remove('fx-no-trans');
     }
     _sidebarIndicatorVisible = true;
+}
+
+// ==================== 侧边栏高亮项边缘钉住 ====================
+// 当前唯一高亮项随滚动离开 #sidebar-scroll 可视区（完全滚出，或越过顶/底缘超过自身
+// 一半）时，在对应边缘固定一枚高亮胶囊副本——只钉高亮条目本身，不携带分组标题。
+// 顶部钉住时胶囊上缘与滚动区裁切边缘齐平（最顶端，无内容能出现在其上方），
+// 吸顶分组标题经 body.sidebar-pin-top + --sidebar-pin-shift 让位到胶囊下方，
+// 让位与回位均带 0.22s 滑动过渡（fx-smooth）。
+// 切换高亮项时旧钉住副本渐隐、新高亮按可视性重新落位，指示条的滑动切换动效不受
+// 影响；点击钉住副本可平滑滚回真实条目。
+// 副本挂在 #sidebar 上（不随内容滚动，也不落在 #sidebar-scroll 的底部淡出遮罩内），
+// 独立于 #sidebar-indicator：关闭「界面交互动效」时依旧生效（仅无渐隐过渡）。
+let _sidebarPinKey = null;          // 当前钉住副本对应的激活项标识（id / data-list-id）
+let _sidebarPinSide = null;         // 'top' | 'bottom'
+let _sidebarPinScrollBound = false; // #sidebar-scroll 滚动监听只绑一次
+let _sidebarPinFadeTimer = null;    // 切换渐隐后对新激活项重新评估的定时器
+let _sidebarPinScrollRAF = null;    // 滚动事件 rAF 收敛，避免每帧重复求值
+
+function _sidebarPinItemKey(el) {
+    return el.id || el.dataset.listId || el.dataset.tagId || el.dataset.filterId
+        || el.dataset.personId || ('txt:' + (el.textContent || '').trim());
+}
+
+// 清除顶部钉住期间的吸顶标题让位（恢复 sticky top:-1rem 原值）
+function _clearSidebarPinTopShift() {
+    document.body.classList.remove('sidebar-pin-top');
+    document.body.style.removeProperty('--sidebar-pin-shift');
+}
+
+function _getSidebarPinEl() {
+    let pin = document.getElementById('sidebar-active-pin');
+    if (!pin) {
+        pin = document.createElement('div');
+        pin.id = 'sidebar-active-pin';
+        pin.title = '回到当前选中项';
+        pin.addEventListener('click', function () {
+            const scroll = document.getElementById('sidebar-scroll');
+            const actives = scroll ? scroll.querySelectorAll('.sidebar-active') : [];
+            if (actives.length === 1) {
+                actives[0].scrollIntoView({
+                    behavior: document.body.classList.contains('fx-smooth') ? 'smooth' : 'auto',
+                    block: 'center'
+                });
+            }
+        });
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar) sidebar.appendChild(pin);
+    }
+    return pin;
+}
+
+// 定位：左右与 #sidebar-scroll 的 p-4 内容区对齐；顶/底缘贴滚动区可见边界。
+// 宽度取 clientWidth - 32（内容区宽）：getBoundingClientRect 的 width 含滚动条，
+// 用它钉住副本会比真实条目长出一根滚动条，右侧计数值的位置也随之对不上。
+function _positionSidebarPin(pin, side, cRect) {
+    const sidebar = document.getElementById('sidebar');
+    const scroll = document.getElementById('sidebar-scroll');
+    if (!sidebar || !scroll) return;
+    const sRect = sidebar.getBoundingClientRect();
+    pin.style.left = (cRect.left - sRect.left + 16) + 'px';
+    pin.style.width = (scroll.clientWidth - 32) + 'px';
+    if (side === 'top') {
+        pin.style.top = (cRect.top - sRect.top) + 'px';
+        pin.style.bottom = 'auto';
+    } else {
+        pin.style.bottom = (sRect.bottom - cRect.bottom) + 'px';
+        pin.style.top = 'auto';
+    }
+}
+
+function _showSidebarPin(el, side, cRect) {
+    const pin = _getSidebarPinEl();
+    // 复用真实条目的排版类（去掉 sidebar-active：避免被指示条逻辑认成第二个激活项；
+    // 去掉 group：防止克隆内容里的 group-hover 编辑按钮在副本中显露）
+    const row = document.createElement('div');
+    row.className = el.className.replace(/\b(?:sidebar-active|group)\b/g, '').trim() + ' sidebar-pin-row';
+    row.innerHTML = el.innerHTML;
+    // 克隆内容里的内联 onclick/ondblclick 一并摘除，避免点击副本误触编辑等操作
+    row.querySelectorAll('[onclick],[ondblclick]').forEach(function (n) {
+        n.removeAttribute('onclick');
+        n.removeAttribute('ondblclick');
+    });
+    pin.innerHTML = '';
+    pin.appendChild(row);
+    _positionSidebarPin(pin, side, cRect);
+    // display:none → flex 后强制重排，保证 opacity 0→1 的渐入过渡生效
+    pin.classList.add('sidebar-pin-on');
+    void pin.offsetWidth;
+    pin.classList.remove('sidebar-pin-out');
+    // 顶部钉住：胶囊在上，吸顶分组标题经 CSS 变量让位到胶囊下方（间隙 4px）；
+    // 底部钉住则确保清除让位状态
+    if (side === 'top') {
+        document.body.classList.add('sidebar-pin-top');
+        document.body.style.setProperty('--sidebar-pin-shift', (pin.offsetHeight + 4) + 'px');
+    } else {
+        _clearSidebarPinTopShift();
+    }
+}
+
+function _hideSidebarPin(instant) {
+    const pin = document.getElementById('sidebar-active-pin');
+    if (!pin) {
+        _clearSidebarPinTopShift();
+        return;
+    }
+    if (!pin.classList.contains('sidebar-pin-on')) {
+        pin.classList.remove('sidebar-pin-out');
+        _clearSidebarPinTopShift();
+        return;
+    }
+    if (instant || !document.body.classList.contains('fx-smooth')) {
+        pin.classList.remove('sidebar-pin-on', 'sidebar-pin-out');
+        _clearSidebarPinTopShift();
+    } else {
+        pin.classList.add('sidebar-pin-out');
+        // 渐隐期间让位变量保持，吸顶标题等副本淡出后经 CSS 过渡滑回最顶端；
+        // 若渐隐中途副本重新显示（如滚动回又滚出），则不打断其让位状态
+        setTimeout(function () {
+            if (pin.classList.contains('sidebar-pin-out')) {
+                pin.classList.remove('sidebar-pin-on', 'sidebar-pin-out');
+            }
+            // 切换场景下有待执行的重新评估定时器（即将钉住新条目）：
+            // 保持让位，避免标题先弹回顶端又被新胶囊压下去的来回抖动
+            if (!_sidebarPinFadeTimer) {
+                _clearSidebarPinTopShift();
+            }
+        }, 220);
+    }
+}
+
+function _updateSidebarActivePin() {
+    const scroll = document.getElementById('sidebar-scroll');
+    if (!scroll) return;
+    if (!_sidebarPinScrollBound) {
+        scroll.addEventListener('scroll', _onSidebarScrollPin, { passive: true });
+        _sidebarPinScrollBound = true;
+    }
+    const actives = scroll.querySelectorAll('.sidebar-active');
+    const el = actives.length === 1 ? actives[0] : null;
+    // 无/多个激活项、激活项不可见（如所在分区被折叠）：钉住副本无意义，隐藏
+    if (!el || el.offsetWidth === 0 || el.offsetHeight === 0) {
+        _sidebarPinKey = null;
+        _sidebarPinSide = null;
+        _hideSidebarPin(false);
+        return;
+    }
+    const key = _sidebarPinItemKey(el);
+    const cRect = scroll.getBoundingClientRect();
+    const bRect = el.getBoundingClientRect();
+    // 判定是否需要钉住与钉在哪一侧：完全滚出按所在侧；部分越过边缘时可见高度不足
+    // 一半才钉（避免与真实条目长时间同屏重复）
+    let side = null;
+    if (bRect.bottom <= cRect.top + 1) {
+        side = 'top';
+    } else if (bRect.top >= cRect.bottom - 1) {
+        side = 'bottom';
+    } else {
+        const visTop = Math.max(bRect.top, cRect.top);
+        const visBottom = Math.min(bRect.bottom, cRect.bottom);
+        if (visBottom - visTop < el.offsetHeight / 2) {
+            side = bRect.top < cRect.top ? 'top' : 'bottom';
+        }
+    }
+    if (_sidebarPinFadeTimer) { clearTimeout(_sidebarPinFadeTimer); _sidebarPinFadeTimer = null; }
+    if (!side) {
+        _sidebarPinKey = key;
+        _sidebarPinSide = null;
+        _hideSidebarPin(false);
+        return;
+    }
+    const pin = _getSidebarPinEl();
+    const showing = pin.classList.contains('sidebar-pin-on') && !pin.classList.contains('sidebar-pin-out');
+    if (showing && _sidebarPinKey && _sidebarPinKey !== key) {
+        // 切换高亮项：旧钉住副本渐隐，落位完成后对新激活项重新评估（渐入或保持隐藏）
+        _sidebarPinKey = key;
+        _sidebarPinSide = null;
+        _hideSidebarPin(false);
+        _sidebarPinFadeTimer = setTimeout(function () {
+            _sidebarPinFadeTimer = null;
+            _updateSidebarActivePin();
+        }, 240);
+        return;
+    }
+    if (showing && _sidebarPinKey === key && _sidebarPinSide === side) {
+        // 同一条目同一侧持续钉住：内容不变，仅刷新定位（窗口缩放时几何可能变化）
+        _positionSidebarPin(pin, side, cRect);
+        return;
+    }
+    _sidebarPinKey = key;
+    _sidebarPinSide = side;
+    _showSidebarPin(el, side, cRect);
+}
+
+function _onSidebarScrollPin() {
+    if (_sidebarPinScrollRAF) return;
+    _sidebarPinScrollRAF = requestAnimationFrame(function () {
+        _sidebarPinScrollRAF = null;
+        _updateSidebarActivePin();
+    });
 }
 
 // 侧边栏固定项计数：未完成且未归档，落在各时间窗内的任务数（与 filterTasks 的过滤口径一致）

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""摘要导出：DOCX / XLSX 生成器（纯标准库，零第三方依赖）。
+"""导出生成器：摘要 DOCX / XLSX 与单任务 DOCX（纯标准库，零第三方依赖）。
 
-输入为客户端 buildExportDocument() 产出的格式无关文档模型：
+摘要输入为客户端 buildExportDocument() 产出的格式无关文档模型：
 {
   meta: {title, rangeLabel, filenameBase, generatedAt},
   sections: [{key, title, note, tasks: [
@@ -10,6 +10,14 @@
   stats: {total, completed, remaining, created, completionRate,
           focusCount, focusMinutes, trend: [{label, completedCount, dueCount, completionRate}]} | None,
   table: {columns: [{label, width, wrap}], rows: [[value, ...]]} | None
+}
+
+单任务输入为：
+{
+  meta: {title, filenameBase, generatedAt, generatedLabel},
+  task: {title, completed, fields: [{label, value}],
+         detailBlocks: [{type, level, depth, ordered, marker, task, checked, text}],
+         subtasks: [{text, completed}], attachments: [{name, sizeText}]}
 }
 
 服务端只做序列化，不读取 data.json，也不参与任何锁与版本号逻辑。
@@ -86,7 +94,12 @@ def _validate(doc):
 
 
 def _generated_label(doc):
-    value = (doc.get('meta') or {}).get('generatedAt')
+    meta = doc.get('meta') or {}
+    # 客户端可直接给出本地时区的展示文案；没有时再回退到 ISO 解析（摘要导出走这条）
+    label = meta.get('generatedLabel')
+    if label:
+        return str(label)
+    value = meta.get('generatedAt')
     if not value:
         return ''
     try:
@@ -98,8 +111,10 @@ def _generated_label(doc):
 
 # ==================== DOCX ====================
 
-def _docx_run(text, bold=False, size=22, color=None):
+def _docx_run(text, bold=False, size=22, color=None, mono=False):
     props = ''
+    if mono:
+        props += '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>'
     if bold:
         props += '<w:b/><w:bCs/>'
     if color:
@@ -273,8 +288,7 @@ def _docx_app_xml():
             '<Application>TackList</Application></Properties>')
 
 
-def build_docx(doc):
-    _validate(doc)
+def _build_docx_package(document_xml, doc):
     content_types = (XML_HEADER +
                      '<Types xmlns="%s">' % CT_NS +
                      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -299,12 +313,208 @@ def build_docx(doc):
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('[Content_Types].xml', content_types)
         archive.writestr('_rels/.rels', root_rels)
-        archive.writestr('word/document.xml', _docx_document_xml(doc))
+        archive.writestr('word/document.xml', document_xml)
         archive.writestr('word/styles.xml', _docx_styles_xml())
         archive.writestr('word/_rels/document.xml.rels', document_rels)
         archive.writestr('docProps/core.xml', _docx_core_xml(doc))
         archive.writestr('docProps/app.xml', _docx_app_xml())
     return buffer.getvalue()
+
+
+def build_docx(doc):
+    _validate(doc)
+    return _build_docx_package(_docx_document_xml(doc), doc)
+
+
+# ==================== 任务导出（单任务 DOCX） ====================
+
+MAX_TASK_FIELDS = 40
+MAX_TASK_FIELD_CHARS = 100000
+MAX_TASK_BLOCKS = 2000
+MAX_TASK_BLOCK_CHARS = 400000
+MAX_TASK_SUBTASKS = 5000
+MAX_TASK_ATTACHMENTS = 500
+
+
+def _validate_task_doc(doc):
+    if not isinstance(doc, dict):
+        raise ValueError('导出数据格式错误')
+    meta = doc.get('meta') or {}
+    if not isinstance(meta, dict):
+        raise ValueError('meta 必须是对象')
+    task = doc.get('task')
+    if not isinstance(task, dict):
+        raise ValueError('task 必须是对象')
+
+    fields = task.get('fields') or []
+    if not isinstance(fields, list) or len(fields) > MAX_TASK_FIELDS:
+        raise ValueError('字段数量超过导出上限')
+    field_chars = 0
+    for field in fields:
+        if not isinstance(field, dict):
+            raise ValueError('字段格式错误')
+        field_chars += len(str(field.get('label') or '')) + len(str(field.get('value') or ''))
+    if field_chars > MAX_TASK_FIELD_CHARS:
+        raise ValueError('字段内容超过导出上限')
+
+    blocks = task.get('detailBlocks') or []
+    if not isinstance(blocks, list):
+        raise ValueError('detailBlocks 必须是数组')
+    if len(blocks) > MAX_TASK_BLOCKS:
+        raise ValueError('正文块数量超过导出上限')
+    block_chars = 0
+    for block in blocks:
+        if not isinstance(block, dict):
+            raise ValueError('正文块格式错误')
+        block_chars += len(str(block.get('text') or ''))
+    if block_chars > MAX_TASK_BLOCK_CHARS:
+        raise ValueError('正文内容超过导出上限')
+
+    subtasks = task.get('subtasks') or []
+    if not isinstance(subtasks, list) or len(subtasks) > MAX_TASK_SUBTASKS:
+        raise ValueError('子任务数量超过导出上限')
+    for subtask in subtasks:
+        if not isinstance(subtask, dict):
+            raise ValueError('子任务格式错误')
+
+    attachments = task.get('attachments') or []
+    if not isinstance(attachments, list) or len(attachments) > MAX_TASK_ATTACHMENTS:
+        raise ValueError('附件数量超过导出上限')
+    for attachment in attachments:
+        if not isinstance(attachment, dict):
+            raise ValueError('附件格式错误')
+    return doc
+
+
+def _docx_kv_table(rows):
+    """两列「标签 / 值」表：标签浅灰底，值自动换行。"""
+    if not rows:
+        return ''
+    label_width = 2200
+    value_width = 6800
+    xml = ('<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>%s</w:tblBorders>'
+           '</w:tblPr><w:tblGrid><w:gridCol w:w="%d"/><w:gridCol w:w="%d"/></w:tblGrid>'
+           % (_docx_borders(), label_width, value_width))
+    for label, value in rows:
+        xml += ('<w:tr><w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>'
+                '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/></w:tcPr>%s</w:tc>'
+                '<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/></w:tcPr>%s</w:tc></w:tr>'
+                % (label_width,
+                   _docx_paragraph(_docx_run(label, bold=True, size=19), after=20),
+                   value_width,
+                   _docx_paragraph(_docx_run(value, size=19), after=20)))
+    return xml + '</w:tbl>'
+
+
+def _task_docx_blocks_xml(blocks):
+    xml = ''
+    for block in blocks:
+        btype = str(block.get('type') or 'p')
+        text = str(block.get('text') or '')
+        if btype == 'blank':
+            xml += _docx_paragraph('', after=20)
+            continue
+        if btype == 'hr':
+            xml += _docx_paragraph('', after=60)
+            continue
+        if not text.strip():
+            continue
+        if btype == 'h':
+            try:
+                level = int(block.get('level') or 1)
+            except (TypeError, ValueError):
+                level = 1
+            level = max(1, min(3, level))
+            size = {1: 28, 2: 24, 3: 22}.get(level, 22)
+            xml += _docx_paragraph(_docx_run(text, bold=True, size=size),
+                                   before=120, after=60, keep_next=True)
+            continue
+        if btype == 'li':
+            try:
+                depth = int(block.get('depth') or 0)
+            except (TypeError, ValueError):
+                depth = 0
+            depth = max(0, min(8, depth))
+            if block.get('task'):
+                marker = '[x]' if block.get('checked') else '[ ]'
+            elif block.get('ordered'):
+                marker = str(block.get('marker') or '1.')
+            else:
+                marker = '-'
+            xml += _docx_paragraph(_docx_run(marker + ' ' + text, size=19),
+                                   indent=240 + depth * 240, after=20)
+            continue
+        if btype == 'quote':
+            xml += _docx_paragraph(_docx_run(text, size=19, color='6B7280'),
+                                   indent=240, after=30)
+            continue
+        if btype == 'code':
+            xml += _docx_paragraph(_docx_run(text, size=18, color='374151', mono=True),
+                                   indent=240, after=40)
+            continue
+        xml += _docx_paragraph(_docx_run(text, size=21), after=40)
+    return xml
+
+
+def _task_docx_document_xml(doc):
+    task = doc.get('task') or {}
+    meta = doc.get('meta') or {}
+    title = task.get('title') or meta.get('title') or '未命名任务'
+
+    body = _docx_paragraph(_docx_run(title, bold=True, size=40), style='Title', after=60)
+    generated = _generated_label(doc)
+    subtitle = '任务导出' + (' ｜ 导出时间 ' + generated if generated else '')
+    body += _docx_paragraph(_docx_run(subtitle, size=18, color='6B7280'), after=160)
+
+    rows = []
+    for field in task.get('fields') or []:
+        label = str(field.get('label') or '').strip()
+        value = str(field.get('value') or '').strip()
+        if label and value:
+            rows.append([label, value])
+    if rows:
+        body += _docx_kv_table(rows)
+
+    blocks = task.get('detailBlocks') or []
+    if blocks:
+        body += _docx_paragraph(_docx_run('任务详情描述', bold=True, size=28), style='Heading1',
+                                before=160, after=80, keep_next=True)
+        body += _task_docx_blocks_xml(blocks)
+
+    subtasks = task.get('subtasks') or []
+    if subtasks:
+        body += _docx_paragraph(_docx_run('子任务', bold=True, size=28), style='Heading1',
+                                before=160, after=60, keep_next=True)
+        for subtask in subtasks:
+            mark = '[x]' if subtask.get('completed') else '[ ]'
+            body += _docx_paragraph(_docx_run(mark + ' ' + str(subtask.get('text') or ''),
+                                              size=19, color='4B5563'),
+                                    indent=240, after=20)
+
+    attachments = task.get('attachments') or []
+    if attachments:
+        body += _docx_paragraph(_docx_run('附件', bold=True, size=28), style='Heading1',
+                                before=160, after=60, keep_next=True)
+        for attachment in attachments:
+            name = str(attachment.get('name') or '')
+            size = str(attachment.get('sizeText') or '')
+            text = '- ' + name + ('（' + size + '）' if size else '')
+            body += _docx_paragraph(_docx_run(text, size=18, color='6B7280'),
+                                    indent=240, after=10)
+
+    body += _docx_paragraph(_docx_run('由 TackList 导出', size=16, color='9CA3AF'),
+                            align='center', before=240)
+
+    sect = ('<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+            '<w:pgMar w:top="1247" w:right="1134" w:bottom="1247" w:left="1134" '
+            'w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>')
+    return (XML_HEADER +
+            '<w:document xmlns:w="%s"><w:body>%s%s</w:body></w:document>' % (W_NS, body, sect))
+
+
+def build_task_docx(doc):
+    _validate_task_doc(doc)
+    return _build_docx_package(_task_docx_document_xml(doc), doc)
 
 
 # ==================== XLSX ====================

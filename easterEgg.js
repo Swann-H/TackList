@@ -614,96 +614,351 @@ function hexToRgbaString(hex, alpha) {
     return `rgba(${v[0]}, ${v[1]}, ${v[2]}, ${alpha})`;
 }
 
-// 百步穿杨粒子 - 金矢自右上飞入命中锚点，冲击环 + 金屑迸溅 (0 shadowBlur)
-class GoldenBullseyeParticle {
-    constructor(anchor) {
-        const a = anchor || ee_fallbackAnchor();
-        const low = ee_getFxTier() <= 1;
-        this.low = low;
-        this.ax = a.x; this.ay = a.y; // 靶心（锚点）
-        this.life = low ? 110 : 150;
-        this.maxLife = this.life;
-        this.aimFrames = 16; // 前 16 帧金矢飞入
-        // 金矢自右上入场，指向锚点
-        this.sx = a.x + 200;
-        this.sy = a.y - 160;
-        // 命中后迸溅的金屑（抛物线）
-        this.sparks = [];
-        const n = low ? 24 : 50;
-        for (let i = 0; i < n; i++) {
-            const ang = -Math.PI + Math.random() * Math.PI; // 上半圆抛洒
-            const speed = Math.random() * 6 + 2;
-            this.sparks.push({
-                x: this.ax, y: this.ay,
-                vx: Math.cos(ang) * speed,
-                vy: Math.sin(ang) * speed - 2,
-                size: Math.random() * 3 + 1.5,
-                color: ['#FFD700', '#DAA520', '#F0E68C', '#FFA500'][Math.floor(Math.random() * 4)]
-            });
-        }
+// ==================== 百步成章 · 星耀庆典（独立画布 + 自管理 rAF） ====================
+// 纯 Canvas 2D 时间轴动画，不依赖 ee_glow / ee_getFxTier / easeOutCubic 之外的东西；
+// 四阶段：星门开启 → 星轨定格·鎏金棱镜绽放（替换原桂冠徽章）→ 星辉绽放 → 里程碑揭晓；
+//         动画结束立即释放 rAF 并隐藏图层。
+// 融合点：low 由系统 ee_getFxTier() 派生（ tier0 走静态 reducedMotion 分支、tier1 精简、
+// tier2 完整）；milestone 由触发时的累计完成数传入，动态显示 100/200/.../600...。
+// 棱镜绽放原为帧驱动粒子类（CelestialPrismEasterEgg），此处改为解析式时间驱动：
+// 预计算光羽/星尘的角度与色阶，drawPrismBloom(ctx,t) 按 t 直接算位置，无需 update 状态。
+class HundredTasksCelebration {
+    constructor(canvas, options = {}) {
+        this.canvas = canvas;
+        this.ctx = canvas.getContext("2d", { alpha: true, desynchronized: true });
+
+        // duration 为逻辑时间轴总长（各绘制函数内的时间点以 0-2600 为准，不要改）；
+        // playMs 为实际播放时长，render 按 playMs/duration 等比拉伸。默认 4000ms（3-5s 区间）。
+        this.duration = 2600;
+        this.playMs = options.playMs || 4000;
+        this.startTime = 0;
+        this.raf = 0;
+        this.running = false;
+        this.milestone = options.milestone || 100;
+
+        // 融合系统性能分级：外部传入优先，否则按 ee_getFxTier() 派生
+        this.low = options.low !== undefined ? options.low : (typeof ee_getFxTier === 'function' ? ee_getFxTier() <= 1 : false);
+        this.reducedMotion = typeof ee_getFxTier === 'function'
+            ? ee_getFxTier() === 0
+            : (typeof matchMedia === 'function' && matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+        this.count = this.low ? 12 : 32;
+        this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+        this.colors = ["#FFE8A3", "#FFD166", "#E9AD45", "#FFF5D6"];
+
+        this.cx = 0;
+        this.cy = 0;
+
+        // 固定数量粒子，不动态创建
+        this.particles = Array.from(
+            { length: this.count },
+            () => ({
+                angle: Math.random() * Math.PI * 2,
+                speed: 0.6 + Math.random() * 2.2,
+                size: 1 + Math.random() * 2,
+                phase: Math.random() * Math.PI * 2
+            })
+        );
+
+        // 棱镜绽放预计算数据：几何光羽 + 星尘。角度的 cos/sin 预先算好，
+        // 绘制时按时间进度直接乘距离，避免每帧重复三角函数（低端机友好）。
+        const prismPalette = ['#38BDF8', '#FBBF24', '#F8FAFC', '#F59E0B', '#A78BFA'];
+        const rayCount = this.low ? 16 : 32;
+        this.prismRays = Array.from({ length: rayCount }, (_, i) => {
+            const angle = (Math.PI * 2 * i) / rayCount + (Math.random() - 0.5) * 0.14;
+            return {
+                cos: Math.cos(angle),
+                sin: Math.sin(angle),
+                dist: (this.low ? 60 : 95) + Math.random() * (this.low ? 40 : 70),
+                len: (this.low ? 18 : 28) + Math.random() * 18,
+                width: (this.low ? 1.8 : 2.4) + Math.random() * 1.4,
+                color: prismPalette[i % prismPalette.length]
+            };
+        });
+        const dustCount = this.low ? 14 : 30;
+        this.prismDust = Array.from({ length: dustCount }, (_, i) => {
+            const angle = Math.random() * Math.PI * 2;
+            return {
+                cos: Math.cos(angle),
+                sin: Math.sin(angle),
+                dist: (this.low ? 34 : 50) + Math.random() * (this.low ? 40 : 72),
+                size: 1.4 + Math.random() * 2.2,
+                color: prismPalette[(i + 1) % prismPalette.length]
+            };
+        });
+        this.coreSprite = !this.low && typeof ee_glow === 'function' ? ee_glow('#FBBF24') : null;
+
+        // 预绑定帧回调，避免每帧 bind 创建新函数
+        this._onFrame = t => this.render(t);
+
+        this.resize();
     }
-    update() {
-        this.life--;
-        const timeSpent = this.maxLife - this.life;
-        if (timeSpent > this.aimFrames) {
-            // 金屑抛物线：重力下坠
-            this.sparks.forEach(s => {
-                s.x += s.vx; s.y += s.vy;
-                s.vy += 0.18;
-            });
-        }
+
+    setMilestone(n) {
+        if (n > 0) this.milestone = n;
     }
-    draw(ctx) {
-        const timeSpent = this.maxLife - this.life;
-        const p = Math.min(1, timeSpent / this.aimFrames); // 飞入进度
-        const ease = 1 - Math.pow(1 - p, 3); // ease-out 减速命中
+
+    resize() {
+        const rect = this.canvas.getBoundingClientRect();
+        this.width = rect.width || window.innerWidth;
+        this.height = rect.height || window.innerHeight;
+        this.canvas.width = Math.round(this.width * this.dpr);
+        this.canvas.height = Math.round(this.height * this.dpr);
+        this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        this.cx = this.width / 2;
+        this.cy = this.height / 2;
+    }
+
+    ease(t) { return 1 - Math.pow(1 - t, 3); }
+    clamp(t) { return Math.max(0, Math.min(1, t)); }
+
+    drawStar(ctx, x, y, outer, inner, rotation = 0) {
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+            const angle = rotation - Math.PI / 2 + i * Math.PI / 5;
+            const r = i % 2 === 0 ? outer : inner;
+            const px = x + Math.cos(angle) * r;
+            const py = y + Math.sin(angle) * r;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    drawRing(ctx, radius, alpha, width) {
+        ctx.beginPath();
+        ctx.arc(this.cx, this.cy, Math.max(0, radius), 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 209, 102, ${alpha})`;
+        ctx.lineWidth = width;
+        ctx.stroke();
+    }
+
+    drawPortal(ctx, t) {
+        const p = this.ease(this.clamp(t / 350));
+        const radius = 15 + p * 85;
+        this.drawRing(ctx, radius, (1 - p) * 0.7, 2);
+        if (!this.low) this.drawRing(ctx, radius * 0.72, (1 - p) * 0.35, 1);
+        const starSize = 5 + p * 13;
+        ctx.fillStyle = "#FFE8A3";
+        this.drawStar(ctx, this.cx, this.cy, starSize, starSize * 0.3);
+    }
+
+    // 星轨定格 · 鎏金棱镜绽放（替换原桂冠徽章），时间窗 350-850ms。
+    // 三段式映射：聚能定格(350-470) → 光羽绽放+双层扩散环(470-720) → 星尘缓落尾段(720-850)。
+    // 全部按绝对时间解析求值，无逐帧累加状态；高配 lighter 合成，低配 source-over。
+    drawPrismBloom(ctx, t) {
+        if (t < 350 || t > 850) return;
+        const cx = this.cx, cy = this.cy;
+        const low = this.low;
         ctx.save();
-        ctx.globalCompositeOperation = this.low ? 'source-over' : 'lighter';
+        ctx.globalCompositeOperation = low ? 'source-over' : 'lighter';
 
-        // 阶段 1：金矢飞入（描边拖尾 + 矢头）
-        if (p < 1) {
-            const tipX = this.sx + (this.ax - this.sx) * ease;
-            const tipY = this.sy + (this.ay - this.sy) * ease;
-            const ang = Math.atan2(this.ay - this.sy, this.ax - this.sx);
-            const trailLen = 46;
-            const tailX = tipX - Math.cos(ang) * trailLen;
-            const tailY = tipY - Math.sin(ang) * trailLen;
-            // 拖尾两层（Fake Glow）
-            ctx.lineCap = 'round';
-            ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(tipX, tipY);
-            ctx.strokeStyle = 'rgba(255, 215, 0, 0.25)'; ctx.lineWidth = 8; ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(tipX, tipY);
-            ctx.strokeStyle = 'rgba(255, 240, 180, 0.95)'; ctx.lineWidth = 2.5; ctx.stroke();
-            // 矢头（发光精灵）
-            const sz = 26;
-            ctx.drawImage(ee_glow('#FFD700'), tipX - sz / 2, tipY - sz / 2, sz, sz);
+        if (t < 470) {
+            // 阶段 A：聚能定格 —— 收缩弧 + 菱形棱镜 + 高配光核
+            const p = this.ease(this.clamp((t - 350) / 120));
+            const ringR = (1 - p) * 44 + 10;
+            ctx.beginPath();
+            ctx.arc(cx, cy, ringR, -Math.PI * 0.75, Math.PI * 0.75);
+            ctx.strokeStyle = `rgba(56, 189, 248, ${0.25 + p * 0.65})`;
+            ctx.lineWidth = low ? 2 : 2.5;
+            ctx.stroke();
+
+            const d = 6 + p * 10;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - d * 1.35);
+            ctx.lineTo(cx + d, cy);
+            ctx.lineTo(cx, cy + d * 1.35);
+            ctx.lineTo(cx - d, cy);
+            ctx.closePath();
+            ctx.fillStyle = `rgba(248, 250, 252, ${0.35 + p * 0.6})`;
+            ctx.fill();
+
+            if (!low && this.coreSprite) {
+                const s = 28 + p * 18;
+                ctx.drawImage(this.coreSprite, cx - s / 2, cy - s / 2, s, s);
+            }
+            ctx.restore();
+            return;
         }
 
-        // 阶段 2：命中冲击环（自锚点扩散）
-        if (timeSpent >= this.aimFrames) {
-            const hitT = (timeSpent - this.aimFrames) / (this.maxLife - this.aimFrames);
-            const ringAlpha = Math.max(0, 1 - hitT);
-            const maxR = this.low ? 70 : 100;
-            const r = easeOutCubic(hitT) * maxR + 8;
-            // 双层冲击环
-            ctx.beginPath(); ctx.arc(this.ax, this.ay, r, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(255, 215, 0, ${ringAlpha * 0.3})`; ctx.lineWidth = 14; ctx.stroke();
-            ctx.beginPath(); ctx.arc(this.ax, this.ay, r, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(255, 245, 200, ${ringAlpha * 0.9})`; ctx.lineWidth = 3; ctx.stroke();
+        // 阶段 B/C：绽放扩散环 + 几何光羽 + 星尘缓落
+        const bloomT = this.clamp((t - 470) / 380);
+        const ringEase = this.ease(Math.min(1, bloomT * 1.4));
+        const maxRadius = low ? 68 : 108;
+        const totalFade = Math.min(1, (850 - t) / 120);
 
-            // 金屑（外层光晕 + 核心亮点）
-            const sparkAlpha = Math.max(0, this.life / (this.maxLife * 0.4));
-            this.sparks.forEach(s => {
-                ctx.fillStyle = hexToRgbaString(s.color, sparkAlpha * 0.35);
-                ctx.beginPath(); ctx.arc(s.x, s.y, s.size * 2.5, 0, Math.PI * 2); ctx.fill();
-                ctx.fillStyle = `rgba(255, 255, 255, ${sparkAlpha * 0.9})`;
-                ctx.beginPath(); ctx.arc(s.x, s.y, s.size * 0.8, 0, Math.PI * 2); ctx.fill();
-            });
+        // 双层扩散环（低配仅单层）
+        ctx.beginPath();
+        ctx.arc(cx, cy, 8 + ringEase * maxRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(251, 191, 36, ${(1 - bloomT) * 0.75 * totalFade})`;
+        ctx.lineWidth = low ? 2 : 3;
+        ctx.stroke();
+        if (!low) {
+            const r2 = 4 + this.ease(Math.min(1, bloomT * 1.1)) * (maxRadius * 0.68);
+            ctx.beginPath();
+            ctx.arc(cx, cy, r2, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(56, 189, 248, ${Math.max(0, 1 - bloomT * 1.15) * 0.55 * totalFade})`;
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+        }
+
+        // 几何光羽：从中心随 bloomT 展开，长度/线宽随进度衰减
+        const spread = this.ease(bloomT);
+        const rayAlpha = Math.max(0, 1 - bloomT * 0.85) * totalFade;
+        ctx.lineCap = 'round';
+        for (let i = 0; i < this.prismRays.length; i++) {
+            const r = this.prismRays[i];
+            const dist = spread * r.dist;
+            const x = cx + r.cos * dist;
+            const y = cy + r.sin * dist;
+            const curLen = r.len * (1 - bloomT * 0.45);
+            ctx.beginPath();
+            ctx.moveTo(x - r.cos * curLen, y - r.sin * curLen);
+            ctx.lineTo(x, y);
+            ctx.strokeStyle = hexToRgbaString(r.color, rayAlpha);
+            ctx.lineWidth = r.width * (1 - bloomT * 0.4);
+            ctx.stroke();
+        }
+
+        // 星尘缓落：轻微横向飘移 + 下坠
+        const dustAlpha = Math.max(0, 1 - bloomT * 0.7) * totalFade;
+        for (let i = 0; i < this.prismDust.length; i++) {
+            const d = this.prismDust[i];
+            const dist = spread * d.dist;
+            const x = cx + d.cos * dist;
+            const y = cy + d.sin * dist + bloomT * bloomT * 14;
+            const sz = d.size * (0.5 + 0.5 * (1 - bloomT));
+            ctx.beginPath();
+            ctx.arc(x, y, sz, 0, Math.PI * 2);
+            ctx.fillStyle = hexToRgbaString(d.color, dustAlpha);
+            ctx.fill();
         }
         ctx.restore();
     }
-    thinOut() { this.sparks = this.sparks.slice(0, Math.ceil(this.sparks.length / 2)); }
-    isDead() { return this.life <= 0; }
+
+    drawParticles(ctx, t) {
+        const elapsed = t - 850;
+        if (elapsed <= 0) return;
+        const progress = this.clamp(elapsed / 1100);
+        const alpha = 1 - progress;
+        for (let i = 0; i < this.count; i++) {
+            const p = this.particles[i];
+            const distance = p.speed * elapsed * 0.045;
+            const x = this.cx + Math.cos(p.angle) * distance;
+            const y = this.cy + Math.sin(p.angle) * distance;
+            const pulse = 0.75 + Math.sin(elapsed * 0.008 + p.phase) * 0.25;
+            ctx.globalAlpha = alpha * pulse;
+            ctx.fillStyle = this.colors[i % this.colors.length];
+            ctx.beginPath();
+            ctx.arc(x, y, p.size * (1 - progress * 0.5), 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+    }
+
+    drawText(ctx, t) {
+        const p = this.ease(this.clamp((t - 1450) / 400));
+        if (p <= 0) return;
+        const fade = Math.min(1, (2600 - t) / 500);
+        ctx.save();
+        ctx.globalAlpha = p * this.clamp(fade);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#FFE8A3";
+        ctx.font = "bold 54px system-ui";
+        ctx.fillText(String(this.milestone), this.cx, this.cy + 105);
+        ctx.font = "600 16px system-ui";
+        ctx.fillStyle = "#DDBB75";
+        ctx.fillText("百 步 穿 杨", this.cx, this.cy + 145);
+        ctx.restore();
+    }
+
+    render(time) {
+        if (!this.running) return;
+        // 后台页面暂停：rAF 被浏览器挂起，回来后 t 钳制到 duration 直接收尾，无累积绘制
+        if (typeof document !== 'undefined' && document.hidden) { this.stop(); return; }
+        // 低配档限制约 30FPS，避免无意义的高频绘制
+        if (this.low && this._lastFrame && time - this._lastFrame < 33) {
+            this.raf = requestAnimationFrame(this._onFrame);
+            return;
+        }
+        this._lastFrame = time;
+
+        // 真实经过时间按 playMs 等比映射到 0-duration 逻辑时基，绘制函数时间点无需改动。
+        const t = Math.min((time - this.startTime) / this.playMs * this.duration, this.duration);
+        const ctx = this.ctx;
+        ctx.clearRect(0, 0, this.width, this.height);
+
+        if (this.reducedMotion) {
+            // 静态呈现：直接显示棱镜绽放的代表帧与里程碑文字，不做动画
+            this.drawPrismBloom(ctx, 680);
+            this.drawText(ctx, 2200);
+        } else {
+            this.drawPortal(ctx, t);
+            this.drawPrismBloom(ctx, t);
+            if (t >= 850) {
+                this.drawRing(
+                    ctx,
+                    55 + this.ease(this.clamp((t - 850) / 500)) * 75,
+                    Math.max(0, 0.65 - (t - 850) / 800),
+                    2
+                );
+                this.drawParticles(ctx, t);
+            }
+            this.drawText(ctx, t);
+        }
+
+        if (t < this.duration) {
+            this.raf = requestAnimationFrame(this._onFrame);
+        } else {
+            this.stop();
+        }
+    }
+
+    play() {
+        if (this.running) return; // 避免同一里程碑重复播放
+        this.resize();
+        this.running = true;
+        this._lastFrame = 0;
+        this.startTime = performance.now();
+        this.raf = requestAnimationFrame(this._onFrame);
+    }
+
+    stop() {
+        this.running = false;
+        if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+        if (this.ctx) this.ctx.clearRect(0, 0, this.width, this.height);
+        // 动画结束释放图层可见性，不占用合成层
+        if (this.canvas && this.canvas.parentNode) this.canvas.parentNode.style.display = 'none';
+    }
+
+    destroy() {
+        this.stop();
+        this.particles.length = 0;
+        this.prismRays.length = 0;
+        this.prismDust.length = 0;
+        this.coreSprite = null;
+    }
+}
+
+// 百步穿杨单例：懒创建独立图层 + 画布，避免每次触发都建 DOM
+let ee_celebration = null;
+let ee_lastCelebratedMilestone = 0;
+function ee_getCelebrationCanvas() {
+    let layer = document.getElementById('ee-achievement-layer');
+    if (!layer) {
+        layer = document.createElement('div');
+        layer.id = 'ee-achievement-layer';
+        layer.style.cssText = 'position:fixed;inset:0;z-index:9997;pointer-events:none;display:none;overflow:hidden;';
+        const canvas = document.createElement('canvas');
+        canvas.id = 'ee-achievement-canvas';
+        canvas.style.cssText = 'width:100%;height:100%;display:block;';
+        layer.appendChild(canvas);
+        document.body.appendChild(layer);
+    }
+    return layer.querySelector('canvas');
 }
 
 // 莲花心境粒子 (清空禅意) - 多重青色柔和涟漪 + Canvas内全局白光呼吸，无DOM依赖（全屏版）
@@ -889,24 +1144,27 @@ class ThunderStrikeParticle {
     isDead() { return this.life <= 0; }
 }
 
-// 4. 番茄三连 - 精灵之森魔法阵围绕番茄圈绽放 (蓝绿色基调，几何魔法光环)
+// 4. 番茄三连 - 精灵之森魔法阵全屏绽放 (蓝绿色基调，几何魔法光环)
+// 恢复 v11.7.2 及更早版本的全屏口径：以视口中心为原点，魔法阵半径随屏宽展开，
+// 使用 #ee-canvas + ee_particles 全屏引擎；不再锚定番茄圈（避免缩成屏幕中小块）。
 class FocusRippleParticle {
-    constructor(anchor) {
-        const a = anchor || ee_resolvePomodoroAnchor();
+    constructor() {
         const low = ee_getFxTier() <= 1;
         this.low = low;
-        this.life = low ? 160 : 260; this.maxLife = this.life;
-        const offset = low ? 55 : 75;
+        this.life = low ? 210 : 300; this.maxLife = this.life; // L1 时长 -30%
+        const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
+        const offset = Math.min(window.innerWidth, window.innerHeight) * 0.18;
 
-        // 品字形三个魔法阵中心（低配档收敛为单阵）
+        // 品字形三个魔法阵中心（L1 收敛为单阵，绘制量按档位减半）
         this.circles = low
-            ? [{ x: a.x, y: a.y, delay: 0 }]
+            ? [{ x: cx, y: cy, delay: 0 }]
             : [
-                { x: a.x, y: a.y - offset, delay: 0 },
-                { x: a.x - offset * 0.9, y: a.y + offset * 0.6, delay: 40 },
-                { x: a.x + offset * 0.9, y: a.y + offset * 0.6, delay: 80 }
+                { x: cx, y: cy - offset, delay: 0 },
+                { x: cx - offset * 0.9, y: cy + offset * 0.6, delay: 40 },
+                { x: cx + offset * 0.9, y: cy + offset * 0.6, delay: 80 }
             ];
-        this.maxR = low ? 50 : 70;
+        // L1 半径收敛，避免大半径描边+符文虚线的全屏填充开销
+        this.radiusScale = low ? 0.24 : 0.35;
     }
     update() { this.life--; }
     drawMagicCircle(ctx, x, y, radius, rotation, alpha) {
@@ -944,22 +1202,24 @@ class FocusRippleParticle {
     draw(ctx) {
         const timeSpent = this.maxLife - this.life;
         ctx.save();
+        // L1 禁用特殊混合（screen 叠加在大面积描边上开销显著）
         ctx.globalCompositeOperation = this.low ? 'source-over' : 'screen';
 
         this.circles.forEach(c => {
             if (timeSpent > c.delay) {
                 const cLife = timeSpent - c.delay;
-                const cDuration = this.maxLife - c.delay;
-                if (cLife < cDuration) {
-                    const progress = cLife / cDuration;
-                    // 弹簧阻尼放大效果
-                    const r = (1 - Math.pow(1 - progress, 4)) * this.maxR;
+                // L1 淡出周期随寿命收缩（190 帧），保证完整淡出不被截断
+                const circleLife = this.low ? 190 : 220;
+                if (cLife < circleLife) {
+                    const progress = cLife / circleLife;
+                    // 弹簧阻尼放大效果：半径铺开到屏宽的 35%（全屏视觉）
+                    const r = (1 - Math.pow(1 - progress, 4)) * window.innerWidth * this.radiusScale;
                     const alpha = Math.sin(progress * Math.PI); // 0->1->0
                     const rotation = timeSpent * 0.02; // 魔法阵旋转
 
                     this.drawMagicCircle(ctx, c.x, c.y, r, rotation, alpha);
 
-                    // 绽放的生命荧光（低配档跳过，每帧随机点开销可省）
+                    // 绽放的生命荧光（L1 跳过，每帧随机点开销可省）
                     if (!this.low) {
                         for(let i=0; i<3; i++) {
                             const a = Math.random() * Math.PI * 2;
@@ -1611,11 +1871,28 @@ function ee_dropLeaves(anchor) {
     if (!ee_animId) ee_animate();
 }
 
-// 百步穿杨：金矢穿靶（原全屏金色雨的锚点化重设计）
+// 百步穿杨：百步成章 · 星耀庆典（独立画布时间轴；星门 → 徽章 → 星辉 → 里程碑揭晓）
+// 不再进 ee_particles 全屏粒子引擎（不占用应用主循环）；milestone 从累计完成数取整百。
 function ee_fireGoldenBullseye(anchor) {
-    ee_initCanvas();
-    ee_particles.push(new GoldenBullseyeParticle(anchor));
-    if (!ee_animId) ee_animate();
+    if (!ee_celebration) {
+        ee_celebration = new HundredTasksCelebration(ee_getCelebrationCanvas(), {
+            low: ee_getFxTier() <= 1,
+            milestone: 100
+        });
+    }
+    // 动态里程碑：触发条件为 totalCompleted % 100 === 0，取当前累计完成数
+    let milestone = 100;
+    if (typeof tasks !== 'undefined') {
+        const total = tasks.filter(t => t.completed).length;
+        if (total > 0 && total % 100 === 0) milestone = total;
+    }
+    // 防重入：同一里程碑（撤销后重新完成）不重复播放
+    if (milestone === ee_lastCelebratedMilestone && ee_celebration.running) return;
+    ee_lastCelebratedMilestone = milestone;
+    ee_celebration.setMilestone(milestone);
+    const layer = ee_celebration.canvas.parentNode;
+    if (layer) layer.style.display = 'block';
+    ee_celebration.play();
 }
 
 // 清空禅意：B1 锚点涟漪。不再使用全屏画布，也不再 fillRect 全屏刷白。
@@ -1700,10 +1977,10 @@ function ee_playSupernova(anchor) {
     if (!ee_animId) ee_animate();
 }
 
-// 番茄三连：精灵之森魔法阵
-function ee_playRipple(anchor) {
+// 番茄三连：精灵之森魔法阵（全屏）
+function ee_playRipple() {
     ee_initCanvas();
-    ee_particles.push(new FocusRippleParticle(anchor));
+    ee_particles.push(new FocusRippleParticle());
     if (!ee_animId) ee_animate();
 }
 
@@ -2129,3 +2406,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) ee_c
 // 统一跨天事件：锁屏 / 系统休眠时 visibilitychange 不一定触发，当日彩蛋状态
 // （完成数、专注分钟、已触发标记）必须靠此重置，否则过夜后仍按昨天计数。
 document.addEventListener('tacklist:daychange', ee_checkDate);
+// 页面卸载时释放百步成章单例的 rAF 与粒子数组
+window.addEventListener('pagehide', () => {
+    if (ee_celebration) { ee_celebration.destroy(); ee_celebration = null; }
+});

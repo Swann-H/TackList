@@ -75,6 +75,9 @@
             --bg-secondary-rgb: 255,255,255;
             --bg-tertiary: #f3f4f6;
             --bg-tertiary-rgb: 243,244,246;
+            /* 月/周视图休息日底色：浅色轻、深色重（深色低 alpha 灰不可辨，需更高档位） */
+            --rest-day-tint: rgba(156,163,175,.05);
+            --rest-day-tint-wall: rgba(156,163,175,.08);
             /* 背景图透明度降低时融向的遮罩色：浅色模式白 / 深色模式黑 */
             --bg-image-mask: #ffffff;
             --text-primary: #111827;
@@ -106,6 +109,8 @@
             --bg-secondary-rgb: 31,41,55;
             --bg-tertiary: #374151;
             --bg-tertiary-rgb: 55,65,81;
+            --rest-day-tint: rgba(156,163,175,.16);
+            --rest-day-tint-wall: rgba(156,163,175,.16);
             --bg-image-mask: #000000;
             --text-primary: #f9fafb;
             --text-secondary: #d1d5db;
@@ -247,6 +252,22 @@
             backdrop-filter: blur(var(--bg-blur, 12px)) !important;
             -webkit-backdrop-filter: blur(var(--bg-blur, 12px)) !important;
         }
+        /* 月视图工作日/休息日（壁纸态）：休息日叠加周视图同款中性灰 tint 作为主信号（方案B），
+           模糊差保留为辅助；tint 走 background-image，不占用已被 !important 锁定的 background-color。 */
+        body.has-bg-image .calendar-day.rest-day {
+            --cell-blur: clamp(6px, calc(var(--bg-blur, 12px) * 1.5 + 2px), 48px);
+            background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.55) !important;
+            background-image: linear-gradient(var(--rest-day-tint-wall), var(--rest-day-tint-wall)) !important;
+            backdrop-filter: blur(var(--cell-blur)) !important;
+            -webkit-backdrop-filter: blur(var(--cell-blur)) !important;
+        }
+        /* 休息日被选中时清掉灰 tint，避免与选中底色叠加发脏 */
+        body.has-bg-image .calendar-day.rest-day.selected,
+        html[data-blur="off"] body.has-bg-image .calendar-day.rest-day.selected {
+            background-image: none !important;
+        }
+        /* 月视图格子 hover 不再给底色/描边反馈，仅保留右下角 + 新建按钮的显隐（由 .group-hover 控制） */
+
         /* 四象限卡片：毛玻璃效果 */
         body.has-bg-image .quadrant-card {
             background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.45) !important;
@@ -325,6 +346,12 @@
         html[data-blur="off"] body.has-bg-image .calendarsync-view .calsync-help-panel {
             background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.92) !important;
         }
+        /* blur=0 时滤镜已关：休息日靠更高底色 + 灰 tint + 内描边保持可辨（避免二分差异归零） */
+        html[data-blur="off"] body.has-bg-image .calendar-day.rest-day {
+            background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.96) !important;
+            background-image: linear-gradient(var(--rest-day-tint-wall), var(--rest-day-tint-wall)) !important;
+            box-shadow: inset 0 0 0 1px rgba(156,163,175,.55) !important;
+        }
         /* --bg-tertiary 系容器底色提到 0.92（下拉选择器提到 0.95） */
         html[data-blur="off"] body.has-bg-image .bg-theme-tertiary,
         html[data-blur="off"] body.has-bg-image .sidebar-tag-btn.bg-theme-tertiary,
@@ -387,9 +414,9 @@
         [data-theme="dark"] .summary-filter-select {
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239ca3af' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
         }
-        /* 周视图周末背景：深色模式统一配色 */
+        /* 周视图周末背景：深色模式走主题变量（与月视图休息日同色） */
         [data-theme="dark"] .week-weekend-bg {
-            background-color: rgba(156, 163, 175, 0.08) !important;
+            background-color: var(--rest-day-tint) !important;
         }
         /* 深色模式Toast底色：使用bg-theme-tertiary配色，与任务列表分组底色一致
            .undo-toast（精简单行撤销条）不在 .quest-toast 体系内，须一并登记，
@@ -402,9 +429,9 @@
         [data-theme="dark"] .undo-toast:hover {
             background-color: #4b5563 !important;
         }
-        /* 周视图周末背景：有背景图片时浅色模式也统一 */
+        /* 周视图周末背景：有背景图片时浅色模式也统一（壁纸态走独立变量） */
         body.has-bg-image .week-weekend-bg {
-            background-color: rgba(156, 163, 175, 0.08) !important;
+            background-color: var(--rest-day-tint-wall) !important;
         }
         /* 周视图配置面板：「显示天数」分段控件（选中态走 .is-on，不写内联样式） */
         .wc-days-btn {
@@ -757,6 +784,85 @@
         html[data-blur="off"] body.fx-smooth.has-bg-image #sidebar-indicator {
             backdrop-filter: none;
             -webkit-backdrop-filter: none;
+        }
+
+        /* ---- 侧栏高亮项边缘钉住（#sidebar-active-pin）----
+           当前唯一高亮项滚出 #sidebar-scroll 可视区（滚过顶/底缘，或越过边缘超过自身
+           一半）时，在对应边缘固定一枚高亮胶囊副本（只钉高亮条目本身，不带分组标题），
+           让「当前选中在哪」始终可见。顶部钉住时顺序为胶囊在上、吸顶分组标题在下
+           （见下方 sidebar-pin-top 规则）。钉住副本挂在 #sidebar（不随内容滚动，也不在
+           #sidebar-scroll 的底部淡出遮罩内），由 sidebarViews.js 负责定位、显隐与渐隐切换。 */
+        #sidebar { position: relative; }
+        #sidebar-active-pin {
+            position: absolute;
+            z-index: 5;
+            display: none;
+            flex-direction: column;
+            /* 顶部内边距必须为 0：视觉胶囊上缘与滚动区裁切边缘完全齐平，
+               否则裁切边缘与胶囊之间会留出一条缝隙，滚动中的条目会从缝隙里露出 */
+            padding: 0 0 0.25rem;
+            border-radius: 0.5rem;
+            background: var(--bg-secondary, #ffffff);
+            box-shadow: 0 1px 6px rgba(0, 0, 0, 0.07);
+            cursor: pointer;
+            opacity: 0;
+            transition: opacity 0.2s ease;
+        }
+        #sidebar-active-pin.sidebar-pin-on { display: flex; opacity: 1; }
+        /* 顶部钉住时顺序为「胶囊在上、吸顶标题在下」：钉住期间 JS 挂 sidebar-pin-top
+           并按胶囊实际高度写入 --sidebar-pin-shift，吸顶标题的 sticky 基准随之下移；
+           副本隐藏/渐隐结束后 JS 移除该类与变量，恢复原 top:-1rem */
+        body.sidebar-pin-top #sidebar .sidebar-group-header {
+            top: calc(-1rem + var(--sidebar-pin-shift, 0px));
+        }
+        /* 吸顶标题让位/回位的滑动动画：钉住出现时从最顶端下滑到胶囊下方，
+           副本消失或切换后滑回最顶端（因为上方已没有钉住胶囊，位置发生了变化）。
+           仅开启界面交互动效时启用；常规滚动中 top 恒定不变，无额外开销 */
+        body.fx-smooth #sidebar .sidebar-group-header { transition: top 0.22s ease; }
+        /* 渐隐：切换高亮项时旧副本淡出（sidebar-pin-out 与 sidebar-pin-on 并存）；
+           关闭交互动效（非 fx-smooth）时改为瞬时显隐 */
+        #sidebar-active-pin.sidebar-pin-out { opacity: 0 !important; }
+        body:not(.fx-smooth) #sidebar-active-pin { transition: none; }
+        /* 副本条目：与 .sidebar-active 同款胶囊底 + 左缘竖条。
+           不直接复用 .sidebar-active 类——避免被指示条逻辑认成第二个激活项 */
+        #sidebar-active-pin .sidebar-pin-row {
+            position: relative;
+            background-color: var(--accent-bg, #eff6ff) !important;
+            color: var(--accent-text-dark, var(--accent-color, #3b82f6)) !important;
+            font-weight: 600;
+        }
+        #sidebar-active-pin .sidebar-pin-row::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 3px;
+            height: 60%;
+            min-height: 14px;
+            border-radius: 0 2px 2px 0;
+            background: var(--accent-color, #3b82f6);
+            pointer-events: none;
+        }
+        /* 背景图模式：容器与分组标题吸顶同款全透明 + 毛玻璃（强度跟随 --bg-blur） */
+        body.has-bg-image #sidebar-active-pin {
+            background: transparent !important;
+            box-shadow: none;
+            backdrop-filter: blur(var(--bg-blur, 12px));
+            -webkit-backdrop-filter: blur(var(--bg-blur, 12px));
+        }
+        /* 背景图模式下副本条目沿用激活项的玻璃底（主题面层遮罩 + accent 叠加 + 模糊） */
+        body.has-bg-image #sidebar-active-pin .sidebar-pin-row {
+            background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.92) !important;
+            background-image: linear-gradient(
+                color-mix(in srgb, var(--accent-color, #3b82f6) 10%, transparent),
+                color-mix(in srgb, var(--accent-color, #3b82f6) 10%, transparent));
+            backdrop-filter: blur(var(--bg-blur, 12px)) !important;
+            -webkit-backdrop-filter: blur(var(--bg-blur, 12px)) !important;
+        }
+        html[data-blur="off"] body.has-bg-image #sidebar-active-pin .sidebar-pin-row {
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
         }
 
         /* ---- 侧栏分组标题吸顶（清单 / 外部日历 / 标签 / 过滤器） ---- */
@@ -1733,10 +1839,21 @@
             transition: all 0.2s ease;
         }
         
-        .calendar-day:hover:not(.disabled) {
-            background: var(--bg-tertiary);
+        /* 月视图格子 hover 不给底色反馈，仅右下角 + 按钮显隐（见上方壁纸态注释） */
+
+        /* 月视图休息日（纯色态）：与周视图 .week-weekend-bg 同色（主题变量分档）；
+           放在 .selected 之前让选中态（同特异性）胜出。 */
+        .calendar-day.rest-day {
+            background-color: var(--rest-day-tint);
         }
-        
+        /* 移动端月视图：休息日淡底色（比桌面基准略重一档）；今天/accent 高亮与选中 ring 由 JS 排除/保持 */
+        .mobile-month-day.rest-day {
+            background-color: rgba(156,163,175,.07);
+        }
+        [data-theme="dark"] .mobile-month-day.rest-day {
+            background-color: rgba(156,163,175,.18);
+        }
+
         .calendar-day.selected {
             background: var(--accent-color);
             color: white;
@@ -1932,8 +2049,8 @@
         .tone-soft-orange-strong { background-color: #ffedd5; color: #c2410c; }
         [data-theme="dark"] .tone-soft-orange-strong { background-color: rgba(124,45,18,.45); color: #fdba74; }
 
-        /* 周视图周末底色（深色/壁纸规则已在上方单独定义） */
-        .week-weekend-bg { background-color: rgba(156,163,175,.08); }
+        /* 周视图周末底色（深色/壁纸规则已在上方单独定义，均走主题变量） */
+        .week-weekend-bg { background-color: var(--rest-day-tint); }
 
         /* 象限视图：提示胶囊与拖放区配色 */
         .q-tone-red { background-color: rgba(254,202,202,.6); color: #b91c1c; }
@@ -2365,6 +2482,7 @@
            两条 id 才能压过它（虽然托管期间进入不了书写态，仍留作兜底）。 */
         #pomodoro-detail-slot #detail-more-group,
         #pomodoro-detail-slot #detail-width-btn,
+        #pomodoro-detail-slot #detail-export-btn,
         #pomodoro-detail-slot #detail-dismiss-btn,
         #pomodoro-detail-slot #detail-action-row-main { display: none !important; }
 
@@ -2953,6 +3071,9 @@
             pointer-events: none;
             white-space: pre-wrap; word-break: break-word; overflow: hidden;
         }
+        /* @提及例外：覆盖层整体穿透到 textarea，但提及需要可点击打开联系人浮窗
+           （people.js 全局 click 委托处理；单独恢复命中，其余区域仍穿透进编辑态） */
+        .subtask-md-overlay .md-mention { pointer-events: auto; }
         /* 渲染态时 textarea 源码转透明（聚焦即移除该类），仅覆盖层可见；
            带 textarea 元素选择器压过 text-theme-* 工具类，无需 !important */
         textarea.subtask-md-source { color: transparent; caret-color: transparent; }
@@ -3112,6 +3233,26 @@
             transition-delay: .15s, .15s, 0s;
         }
         .summary-export-group.more-open .summary-export-pop { transition-delay: 0s, 0s, 0s; }
+
+        /* ===== 任务导出格式菜单：视觉与摘要导出菜单一致，锚定触发按钮定位 ===== */
+        #task-export-menu {
+            position: fixed;
+            z-index: 60;
+            width: 18rem;
+            max-width: calc(100vw - 16px);
+            opacity: 0;
+            visibility: hidden;
+            transform: translateY(-4px);
+            pointer-events: none;
+            transition: opacity .14s ease, transform .14s ease, visibility 0s linear .24s;
+        }
+        #task-export-menu.is-open {
+            opacity: 1;
+            visibility: visible;
+            transform: translateY(0);
+            pointer-events: auto;
+            transition-delay: 0s, 0s, 0s;
+        }
 
         #mobile-more-menu {
             min-width: 190px;
@@ -3763,6 +3904,7 @@
             body.detail-write-mode #detail-topbar > div:last-child { gap: 12px; }
             body.detail-write-mode #detail-width-btn,
             body.detail-write-mode #toggle-mode-btn,
+            body.detail-write-mode #detail-export-btn,
             body.detail-write-mode #detail-dismiss-btn {
                 width: 40px;
                 height: 40px;
@@ -3778,6 +3920,7 @@
             /* 图标继承按钮色（与主视图一致）：不加这条，<i> 自带的 text-theme-muted 会盖住描边色 */
             body.detail-write-mode #detail-width-btn i,
             body.detail-write-mode #toggle-mode-btn i,
+            body.detail-write-mode #detail-export-btn i,
             body.detail-write-mode #detail-dismiss-btn i {
                 margin: 0 !important;
                 color: inherit !important;
@@ -3791,6 +3934,10 @@
             body.detail-write-mode #toggle-mode-btn { border-color: #6366f1 !important; color: #6366f1 !important; }
             body.detail-write-mode #toggle-mode-btn:hover { background: #6366f1 !important; border-color: #6366f1 !important; color: #fff !important; }
             body.detail-write-mode #toggle-mode-btn:active { background: #4f46e5 !important; border-color: #4f46e5 !important; color: #fff !important; transform: scale(.95); }
+            /* 导出任务 —— green-500 / 600（与摘要页「导出摘要」同色） */
+            body.detail-write-mode #detail-export-btn { border-color: #22c55e !important; color: #22c55e !important; }
+            body.detail-write-mode #detail-export-btn:hover { background: #22c55e !important; border-color: #22c55e !important; color: #fff !important; }
+            body.detail-write-mode #detail-export-btn:active { background: #16a34a !important; border-color: #16a34a !important; color: #fff !important; transform: scale(.95); }
             /* 返回 —— 直接沿用「设置节假日与调休」界面返回按钮：
                border-slate-400 text-slate-500 hover:bg-slate-400 hover:text-white
                active:bg-slate-500 active:scale-95（悬浮填充 = 轮廓色） */
@@ -4601,13 +4748,62 @@
             overflow: hidden;
             background: var(--bg-secondary, #ffffff);
         }
+        /* 壁纸模式：容器完全透明，仅卡片内容毛玻璃（与联系人界面同机制） */
         body.has-bg-image .holiday-view-container {
             background-color: transparent !important;
-            backdrop-filter: blur(var(--bg-blur, 12px)) !important;
-            -webkit-backdrop-filter: blur(var(--bg-blur, 12px)) !important;
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
         }
         /* 年份导航工具条：透明 + 边框，配合毛玻璃通透 */
         .holiday-toolbar { background: transparent; border: 1px solid var(--border-color, #e5e7eb); }
+        /* 工作日模式（节假日设置页）：下拉框 / 星期与大小周胶囊 / 周期数字与日期输入 */
+        .workday-mode-select {
+            appearance: none; -webkit-appearance: none;
+            padding: 6px 28px 6px 12px; border-radius: 8px;
+            border: 1px solid var(--border-color, #e5e7eb);
+            background-color: var(--bg-secondary, #ffffff);
+            color: var(--text-primary, #111827);
+            font-size: 13px; cursor: pointer; transition: border-color .15s ease;
+            background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%239ca3af' stroke-width='1.5' stroke-linecap='round'/></svg>");
+            background-repeat: no-repeat; background-position: right 10px center;
+        }
+        .workday-mode-select:hover { border-color: var(--accent-color, #3b82f6); }
+        .workday-mode-select:focus { outline: none; border-color: var(--accent-color, #3b82f6); }
+        #workday-sub-settings { display: flex; flex-direction: column; gap: 8px; }
+        .workday-sub-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .workday-sub-label { font-size: 12px; color: var(--text-secondary, #6b7280); flex-shrink: 0; }
+        .workday-sub-gap { margin-left: 18px; }
+        .workday-sub-text { font-size: 13px; color: var(--text-primary, #111827); }
+        .workday-sub-hint { font-size: 12px; color: var(--text-muted, #78716c); }
+        .workday-pill-group { display: flex; gap: 6px; flex-wrap: wrap; }
+        .workday-pill {
+            min-width: 34px; height: 28px; padding: 0 10px; border-radius: 999px;
+            border: 1px solid var(--border-color, #e5e7eb);
+            background: transparent; color: var(--text-primary, #111827);
+            font-size: 12px; cursor: pointer; transition: all .12s ease;
+        }
+        .workday-pill:hover { border-color: var(--accent-color, #3b82f6); }
+        .workday-pill-on {
+            background: var(--accent-color, #3b82f6); border-color: var(--accent-color, #3b82f6);
+            color: #fff; box-shadow: inset 0 0 0 1px var(--accent-color, #3b82f6); font-weight: 500;
+        }
+        .workday-num-input, .workday-date-input {
+            height: 28px; padding: 0 8px; border-radius: 8px;
+            border: 1px solid var(--border-color, #e5e7eb);
+            background-color: var(--bg-secondary, #ffffff);
+            color: var(--text-primary, #111827); font-size: 13px;
+        }
+        .workday-num-input { width: 52px; text-align: center; }
+        .workday-num-input:focus, .workday-date-input:focus { outline: none; border-color: var(--accent-color, #3b82f6); }
+        /* 日期选择图标跟随应用主题渲染：color-scheme 不用 light dark（会跟随系统偏好，
+           浅色主题 + 深色系统时图标为白色，落在浅底输入框上不可见） */
+        .workday-date-input { color-scheme: light; }
+        [data-theme="dark"] .workday-date-input { color-scheme: dark; }
+        @media (max-width: 768px) {
+            .workday-mode-select { padding: 5px 26px 5px 10px; font-size: 12px; }
+            .workday-pill { min-width: 32px; height: 30px; }
+            .workday-num-input, .workday-date-input { height: 30px; }
+        }
         /* 每条节假日行：去掉黑色底，透明 + 边框，透出毛玻璃背景 */
         .holiday-section { background: transparent; }
         /* 行内操作钮：默认隐藏，行 hover / 键盘聚焦时显示；触屏无 hover 时常显 */
@@ -4615,9 +4811,8 @@
         .holiday-section:hover .holiday-row-actions,
         .holiday-section:focus-within .holiday-row-actions { opacity: 1; pointer-events: auto; }
         @media (hover: none) { .holiday-row-actions { opacity: 1; pointer-events: auto; } }
-        /* 外部日历订阅视图：与节假日视图同机制——容器（.holiday-view-container）整体毛玻璃，
-           强度跟随全局「毛玻璃强度」设置（--bg-blur）；卡片透明 + 边框（复用 .holiday-section），
-           不再自带局部毛玻璃/底色，观感与「设置节假日与调休」界面一致 */
+        /* 外部日历订阅视图：与节假日视图同机制——容器透明、卡片级毛玻璃，
+           强度跟随全局「毛玻璃强度」设置（--bg-blur）；卡片之间保持透明，可直接透出壁纸 */
         .calendarsync-card { background: transparent; }
         /* 编辑态卡片：三边描边改主题色（左边框仍为订阅标识色，由内联样式设置） */
         .calsync-card-editing {
@@ -4646,10 +4841,67 @@
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
         }
-        .holiday-group { transition: border-color 0.2s; }
-        .holiday-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; align-items: start; }
-        .holiday-col > * + * { margin-top: 0.5rem; }
-        @media (max-width: 640px) { .holiday-cols { grid-template-columns: 1fr; } }
+        /* 平铺卡片网格：基准 256px，与倒计时「未来」卡片同宽；7 个固定假日 + 添加卡在宽屏正好 4+4 两行 */
+        .holiday-cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(256px, 1fr));
+            gap: 0.75rem;
+            align-items: start;
+        }
+        .holiday-empty { grid-column: 1 / -1; }
+        /* 节假日卡片：查看态沿用联系人/倒计时的虚线透明卡片；编辑态同格替换为实线强调卡 */
+        .holiday-card {
+            border: 1.5px dashed var(--border-color, #e5e7eb);
+            border-radius: 0.75rem;
+            padding: 0.75rem;
+            background: transparent;
+        }
+        .holiday-card-line { flex-wrap: wrap; }
+        .holiday-add-card {
+            min-height: 92px;
+            gap: 0.5rem;
+            border: 1.5px dashed var(--border-color, #e5e7eb);
+            border-radius: 0.75rem;
+            color: var(--text-secondary, #6b7280);
+            font-size: 0.875rem;
+        }
+        .holiday-add-card:hover { background-color: var(--bg-tertiary, rgba(0,0,0,0.03)); }
+        .holiday-edit-form.holiday-card-edit {
+            border: 1.5px solid var(--accent-color, #3b82f6);
+            border-left-width: 4px;
+        }
+        /* 编辑态切换动画：与联系人同款 clip-path 擦除（进场自上而下，退场自下而上） */
+        .holiday-card-edit { animation: holiday-form-reveal .22s ease-out; }
+        @keyframes holiday-form-reveal {
+            from { clip-path: inset(-48px -48px 100% -48px); }
+            to { clip-path: inset(-48px -48px -48px -48px); }
+        }
+        @keyframes holiday-card-reveal {
+            from { clip-path: inset(100% -48px -48px -48px); }
+            to { clip-path: inset(-48px -48px -48px -48px); }
+        }
+        @keyframes holiday-form-exit {
+            from { clip-path: inset(-48px -48px -48px -48px); }
+            to { clip-path: inset(-48px -48px 100% -48px); }
+        }
+        .holiday-card-edit.holiday-form-exit { animation: holiday-form-exit .2s ease-in forwards; pointer-events: none; }
+        .holiday-card.holiday-card-return { animation: holiday-card-reveal .22s ease-out; }
+        @media (prefers-reduced-motion: reduce) {
+            .holiday-card-edit, .holiday-card-return, .holiday-card-edit.holiday-form-exit { animation: none; }
+        }
+        /* 壁纸模式：仅卡片自身毛玻璃，卡片间隙与头部保持透明 */
+        body.has-bg-image .holiday-card,
+        body.has-bg-image .holiday-add-card {
+            background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.45) !important;
+            backdrop-filter: blur(var(--bg-blur, 12px)) !important;
+            -webkit-backdrop-filter: blur(var(--bg-blur, 12px)) !important;
+        }
+        /* 悬停不加深底色：与倒计时卡片口径统一（毛玻璃观感恒定） */
+        body.has-bg-image .holiday-card-edit {
+            background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.92) !important;
+            backdrop-filter: blur(var(--bg-blur, 12px)) !important;
+            -webkit-backdrop-filter: blur(var(--bg-blur, 12px)) !important;
+        }
         /* 日期等宽对齐 */
         .hd-seg { display: inline-block; min-width: 4.5em; text-align: center; font-variant-numeric: tabular-nums; }
         .hd-sep { display: inline-block; width: 1.2em; text-align: center; color: var(--text-secondary, #6b7280); }
@@ -5839,7 +6091,7 @@
                     <button type="button" id="detail-width-btn" onclick="cycleWriteModeWidth()" class="wm-only p-2 text-theme-secondary hover:bg-theme-tertiary rounded-lg transition" title="正文宽度">
                         <i class="fas fa-text-width"></i>
                     </button>
-                    <!-- 「…」更多：收纳「展开书写 / 存为模板 / 批量管理子任务」。
+                    <!-- 「…」更多：收纳「展开书写 / 存为模板 / 导出任务 / 批量管理子任务」。
                          展开逻辑与主视图右上角「更多」一致（悬浮展开、点击固定、移开收合）。
                          书写态隐藏本入口（wm-hide）。 -->
                     <div class="relative detail-more-group wm-hide" id="detail-more-group">
@@ -5856,6 +6108,9 @@
                                 <button type="button" id="detail-more-template-item" class="detail-more-item" role="menuitem" onclick="closeDetailMoreMenu(); saveTaskAsTemplate();">
                                     <i class="fas fa-layer-group"></i><span class="detail-more-label">存为模板</span>
                                 </button>
+                                <button type="button" id="detail-more-export-item" class="detail-more-item" role="menuitem" aria-haspopup="menu" onclick="closeDetailMoreMenu(); openTaskExportMenu(document.getElementById('detail-more-export-item'));">
+                                    <i class="fas fa-upload"></i><span class="detail-more-label">导出任务</span>
+                                </button>
                                 <button type="button" id="detail-more-subtask-item" class="detail-more-item" role="menuitem" onclick="closeDetailMoreMenu(); toggleSubtaskManageMode();">
                                     <i class="fas fa-pen-to-square"></i><span class="detail-more-label">批量管理子任务</span>
                                 </button>
@@ -5867,6 +6122,10 @@
                          书写态下正好落在返回按钮左侧。 -->
                     <button onclick="toggleTaskMode(event)" class="p-2 hover:bg-theme-tertiary rounded-lg transition" id="toggle-mode-btn" title="切换任务模式" data-page-node-id="5CWOFh68KMqFudKaEyqjEn">
                         <i class="fas fa-list-ul text-theme-muted" data-page-node-id="oRX1OLWg1tGDSDb0t92GRJ"></i>
+                    </button>
+                    <!-- 书写态专属：导出当前任务（与摘要页「导出摘要」同图标、同绿色圆钮、同悬浮展开） -->
+                    <button type="button" id="detail-export-btn" onclick="toggleTaskExportMenu(event, this)" class="wm-only p-2 hover:bg-theme-tertiary rounded-lg transition" title="导出任务" aria-haspopup="menu" aria-expanded="false">
+                        <i class="fas fa-upload text-theme-muted"></i>
                     </button>
                     <!-- 统一的退出按钮：收起态 = 关闭面板，书写态 = 返回三栏布局（图标随态切换，位置与风格不变） -->
                     <button type="button" id="detail-dismiss-btn" onclick="onDetailDismiss()" class="p-2 hover:bg-theme-tertiary rounded-lg transition" title="关闭">
@@ -7376,6 +7635,17 @@
                                 <i class="fas fa-calendar-alt" data-page-node-id="nDBgRxVwXr5i87GE0bquL2"></i>设置节假日与调休
                             </button>
 
+                            <div class="flex items-center justify-between">
+                                <label class="text-sm font-medium text-theme-primary">工作日模式</label>
+                                <select id="workday-mode-select" class="workday-mode-select flex-shrink-0" onchange="onWorkdayModeChange(this.value)" title="工作日模式">
+                                    <option value="double">双休</option>
+                                    <option value="single">单休</option>
+                                    <option value="alternating">大小周</option>
+                                    <option value="custom">自定义周期</option>
+                                </select>
+                            </div>
+                            <div id="workday-sub-settings"></div>
+
                             <div class="mt-3" data-page-node-id="jdF9HFPXSlYwMhAhkm9NbJ">
                                 <label class="block text-sm font-medium text-theme-primary mb-2" data-page-node-id="Gt03euNaecIRjH4pwMhuRY">自动抓取调休数据</label>
                                 <p class="text-xs text-theme-muted mb-2" data-page-node-id="dvOfNCvANecvGZ50rPWs7B">从在线 API 抓取当年调休安排</p>
@@ -7586,6 +7856,10 @@
                                 <p class="text-sm font-medium text-theme-primary">版本更新</p>
                             </div>
                             <p id="update-status-text" class="text-xs text-theme-muted mt-1.5">正在检查…</p>
+                            <div id="update-notes-wrap" class="hidden mt-2.5">
+                                <p class="text-xs font-medium text-theme-primary mb-1">更新内容</p>
+                                <div id="update-notes-content" class="text-xs text-theme-secondary max-h-52 overflow-y-auto"></div>
+                            </div>
                             <div class="mt-3 flex gap-2">
                                 <button type="button" id="update-check-btn" onclick="checkForAppUpdate(true)" class="px-3 py-1.5 border border-theme rounded-lg text-xs text-theme-secondary hover:bg-theme-secondary transition">
                                     <i class="fas fa-arrows-rotate mr-1"></i>重新检查
@@ -7756,6 +8030,7 @@
     <script src="attachments.js"></script>
     <script src="markdown.js"></script>
     <script src="pomodoro.js"></script>
+    <script src="taskExport.js"></script>
     <script src="commandPalette.js"></script>
     <script src="onboarding.js"></script>
     <script src="easterEgg.js"></script>
@@ -7867,11 +8142,7 @@
             backdrop-filter: blur(var(--bg-blur, 12px)) !important;
             -webkit-backdrop-filter: blur(var(--bg-blur, 12px)) !important;
         }
-        /* 壁纸模式下基础 !important 规则会盖掉 hover:bg-theme-tertiary，此处补回悬停反馈 */
-        body.has-bg-image .person-card-item:hover,
-        body.has-bg-image .person-add-card:hover {
-            background-color: rgba(var(--bg-tertiary-rgb, 243,244,246), 0.5) !important;
-        }
+        /* 悬停不加深底色：与倒计时卡片口径统一（毛玻璃观感恒定） */
         /* 悬浮编辑卡浮在其他卡片之上：壁纸模式下提高不透明度，避免底下卡片透出来干扰阅读 */
         body.has-bg-image .person-card-item.person-form-item {
             background-color: rgba(var(--bg-secondary-rgb, 255,255,255), 0.92) !important;

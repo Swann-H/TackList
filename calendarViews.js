@@ -399,7 +399,8 @@ function _getWeekAggSig() {
         (typeof getRecurringRangeKey === 'function') ? getRecurringRangeKey() : '',
         (typeof shouldHideExternalTasks === 'function' && shouldHideExternalTasks()) ? '1' : '0',
         new Date().toDateString(), // 跨零点后「今天」基准与特殊时间筛选边界变化
-        _getHolidayFingerprint()   // 调休/放假数据变化 → 工作周的日期集合随之变化
+        _getHolidayFingerprint(),  // 调休/放假数据变化 → 工作周的日期集合随之变化
+        JSON.stringify((typeof settings !== 'undefined' && settings.workdayMode) ? settings.workdayMode : {}) // 工作日模式变化 → isWorkday 判定随之变化
     ].join('|');
 }
 
@@ -685,8 +686,9 @@ function renderWeekView(container) {
     const hourHeight = 60;
     const totalHours = weekViewHourEnd - weekViewHourStart;
 
-    // 周末底纹：工作周模式下恒不画 —— 该模式里每一列都是工作日（含调休补班的周六/周日），
-    // 若按 getDay() 打灰底，补班日会被画成休息日，与模式语义冲突。其余模式保持原样。
+    // 周末底纹：工作周模式下恒不画 —— 该模式里每一列都是工作日（含调休补班的周六/周日）。
+    // 其余模式统一走 !isWorkday(date)（节假日/调休 + 工作日模式推导），禁止 getDay() 硬判：
+    // 单休周六时上班的周六不打灰、休息的周日打灰，调休「班」的周六也不再误打灰。
     const weekendBg = (mode !== 'workweek');
 
     let allDayHtml = '';
@@ -696,7 +698,7 @@ function renderWeekView(container) {
     weekDays.forEach(date => {
         const dateStr = formatDate(date);
         const isToday = dateStr === todayStr;
-        const isWeekend = weekendBg && (date.getDay() === 0 || date.getDay() === 6);
+        const isWeekend = weekendBg && typeof isWorkday === 'function' && !isWorkday(date);
         const dayAllDay = allDayTasks[dateStr] || [];
         const collapsed = weekAllDayCollapsed[dateStr] !== false;
         const visibleTasks = collapsed ? dayAllDay.slice(0, 2) : dayAllDay;
@@ -759,7 +761,7 @@ function renderWeekView(container) {
     weekDays.forEach(date => {
         const dateStr = formatDate(date);
         const isToday = dateStr === todayStr;
-        const isWeekend = weekendBg && (date.getDay() === 0 || date.getDay() === 6);
+        const isWeekend = weekendBg && typeof isWorkday === 'function' && !isWorkday(date);
         // 时间块布局已在聚合层算好并随周缓存复用（见 getWeekAggregate）
         const columnTasks = layouts[dateStr] || [];
         
@@ -1313,6 +1315,9 @@ function renderMonthView(container) {
                     const dayTasks = getTasksForDate(date, { includeCompleted: getMonthConfig().showCompleted !== false, includeRecurringGhosts: true, recurringGhostView: 'month' });
                     const isToday = isSameDay(date, new Date());
                     const isCurrentMonth = date.getMonth() === month;
+                    // 工作日/休息日底纹：判定统一走 isWorkday()（节假日数据优先 → 工作日模式），禁止 getDay() 硬判。
+                    // 与周视图 .week-weekend-bg 同源；今天/选中/邻月等状态由 CSS 优先级保证不被覆盖。
+                    const isRest = typeof isWorkday === 'function' && !isWorkday(date);
                     const displayCount = 3;
                     const displayTasks = dayTasks.slice(0, displayCount);
 
@@ -1358,7 +1363,7 @@ function renderMonthView(container) {
                     }
 
                     return `
-                        <div class="calendar-day bg-theme-secondary rounded-xl shadow-theme p-2 relative ${isToday ? 'today' : ''} ${!isCurrentMonth ? 'opacity-40' : ''} border border-theme drop-zone group"
+                        <div class="calendar-day ${isRest ? 'rest-day' : ''} bg-theme-secondary rounded-xl shadow-theme p-2 relative ${isToday ? 'today' : ''} ${!isCurrentMonth ? 'opacity-40' : ''} border border-theme drop-zone group"
                              data-date="${dateStr}"
                              ondragover="handleTaskDragOver(event)"
                              ondrop="handleMonthDrop(event, '${dateStr}')">
@@ -1782,6 +1787,8 @@ function renderMonthViewMobile(container) {
         const isToday = isSameDay(date, today);
         const isSelected = isSameDay(date, sel);
         const isCurrentMonth = date.getMonth() === month;
+        // 与桌面月视图同一判定：休息日打 rest-day，今天/选中态由 CSS 优先级保持原样。
+        const isRest = typeof isWorkday === 'function' && !isWorkday(date);
 
         // 任务点（最多4个点）
         const dotCount = Math.min(dayTasks.length, 4);
@@ -1805,7 +1812,7 @@ function renderMonthViewMobile(container) {
         }
 
         return `
-            <button class="mobile-month-day relative flex flex-col items-center justify-center py-1.5 rounded-lg transition ${isToday ? 'bg-accent text-white' : ''} ${isSelected && !isToday ? 'ring-2 ring-accent' : ''} ${!isCurrentMonth ? 'opacity-35' : 'hover:bg-theme-tertiary'}"
+            <button class="mobile-month-day relative flex flex-col items-center justify-center py-1.5 rounded-lg transition ${isRest && !isToday ? 'rest-day' : ''} ${isToday ? 'bg-accent text-white' : ''} ${isSelected && !isToday ? 'ring-2 ring-accent' : ''} ${!isCurrentMonth ? 'opacity-35' : 'hover:bg-theme-tertiary'}"
                     onclick="_mobileMonthSelectDate('${dateStr}')"
                     data-date="${dateStr}">
                 <span class="text-sm font-medium leading-none ${isToday ? 'text-white' : (isSelected ? 'text-accent' : 'text-theme-primary')}">${date.getDate()}</span>

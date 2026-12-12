@@ -39,7 +39,7 @@ except Exception:
     summary_export = None
 
 PORT = 14438
-APP_VERSION = '11.8.5'  # 发版时与 tag 同步修改；/api/version 与升级检查均以此为准
+APP_VERSION = '11.8.6'  # 发版时与 tag 同步修改；/api/version 与升级检查均以此为准
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(DIRECTORY, 'data.json')
 LOCK_FILE = os.path.join(DIRECTORY, '.data.lock')
@@ -54,12 +54,24 @@ ATTACHMENT_INLINE_MIME = {
 }
 ATTACHMENT_ALLOWED_MIME = {
     'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif',
-    'application/pdf', 'text/plain', 'text/markdown', 'text/csv',
+    'image/svg+xml',
+    'application/pdf', 'text/plain', 'text/markdown', 'text/csv', 'text/html',
+    'application/json', 'application/rtf',
     'application/zip', 'application/x-zip-compressed',
+    'application/x-7z-compressed', 'application/x-rar-compressed', 'application/vnd.rar',
+    'application/gzip', 'application/x-gzip', 'application/x-tar', 'application/x-bzip2', 'application/x-xz',
+    'video/mp4', 'video/webm', 'video/quicktime', 'video/x-msvideo', 'video/x-matroska',
+    'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/flac', 'audio/ogg',
     'application/msword', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    # WPS Office / 国产环境常见上报类型（银河麒麟 + WPS 浏览器内核组合差异较大）
+    'application/wps-office.doc', 'application/wps-office.docx',
+    'application/wps-office.xls', 'application/wps-office.xlsx',
+    'application/wps-office.ppt', 'application/wps-office.pptx',
+    'application/wps-office.et', 'application/wps-office.dps', 'application/wps-office.ksheet',
+    'application/x-ole-storage',
     # 未知二进制（浏览器常见兜底类型）：允许上传，但读取时一律按 attachment 下发 + nosniff
     'application/octet-stream'
 }
@@ -4752,6 +4764,61 @@ class TodoHandler(BaseHTTPRequestHandler):
                     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
                 )
                 fd, tmp_path = tempfile.mkstemp(prefix='tacklist-summary-', suffix='.' + fmt)
+                try:
+                    with os.fdopen(fd, 'wb') as f:
+                        f.write(data)
+                    self.send_file_download(tmp_path, filename, content_type)
+                finally:
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                return
+
+            # 任务导出：POST /api/task/export?format=docx
+            # 客户端传入单任务文档模型，服务端只做 OOXML 序列化并下发，
+            # 不读取 data.json、不参与数据锁与版本号。
+            if path == '/api/task/export':
+                if summary_export is None:
+                    self.send_error_json('导出模块不可用', 500)
+                    return
+                query = urllib.parse.parse_qs(parsed.query)
+                fmt = (query.get('format') or [''])[0].lower()
+                if fmt != 'docx':
+                    self.send_error_json('Unsupported format', 400)
+                    return
+                try:
+                    content_length = int(self.headers.get('Content-Length', 0))
+                except ValueError:
+                    content_length = 0
+                if content_length <= 0:
+                    self.send_error_json('Empty body', 400)
+                    return
+                if content_length > 10 * 1024 * 1024:
+                    self.send_error_json('Export data too large (max 10MB)', 413)
+                    return
+                body = self.rfile.read(content_length)
+                try:
+                    doc = json.loads(body.decode('utf-8'))
+                except Exception:
+                    self.send_error_json('Invalid JSON', 400)
+                    return
+                try:
+                    data = summary_export.build_task_docx(doc)
+                except ValueError as e:
+                    self.send_error_json(str(e), 400)
+                    return
+                except Exception as e:
+                    print('Task export error: %s' % str(e))
+                    sys.stdout.flush()
+                    self.send_error_json('Export failed', 500)
+                    return
+                filename = summary_export.safe_filename(
+                    (doc.get('meta') or {}).get('filenameBase')
+                    or (doc.get('task') or {}).get('title')
+                    or '任务', 'docx')
+                content_type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                fd, tmp_path = tempfile.mkstemp(prefix='tacklist-task-', suffix='.docx')
                 try:
                     with os.fdopen(fd, 'wb') as f:
                         f.write(data)

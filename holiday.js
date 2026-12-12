@@ -79,11 +79,14 @@ function ensureFestivalSeeds() {
 }
 
 let holidayCurrentYear = new Date().getFullYear();
-// 编辑状态: { groupKey, type, festival, isAdd } 或 null
+// 编辑状态: { groupKey, festival, originalFestival, isAdd } 或 null
+// 编辑单位 = 节日：一张卡同时编辑假期段与调休段
 let holidayEditing = null;
-// 删除确认状态: { groupKey, type, festival } 或 null
+// 删除确认状态: { groupKey, festival } 或 null
 let holidayDeleteConfirming = null;
 let holidayDeleteTimer = null;
+// 编辑态退场动画 token：旧的收尾回调若未播完就被新编辑接管，必须放弃重建（同联系人 _peopleExitSeq）
+let _holidayExitSeq = 0;
 
 // 节假日视图返回来源与进入前视图（用于"返回"时回到正确入口）
 let holidayReturnSource = 'settings';   // 'settings' | 'countdown' | 其它
@@ -99,6 +102,7 @@ function switchToHolidayPage(source) {
     holidayCurrentYear = new Date().getFullYear();
     holidayEditing = null;
     holidayDeleteConfirming = null;
+    _holidayExitSeq++;   // 丢弃可能仍在播放的编辑退场回调
     if (holidayDeleteTimer) { clearTimeout(holidayDeleteTimer); holidayDeleteTimer = null; }
     switchView('holiday');
 }
@@ -171,6 +175,7 @@ function navigateHolidayYear(direction) {
     holidayCurrentYear = newYear;
     holidayEditing = null;
     holidayDeleteConfirming = null;
+    _holidayExitSeq++;
     closeHolidayYearPicker();
     updateHolidayYearDisplay();
     renderHolidayGroups();
@@ -210,6 +215,7 @@ function renderHolidayYearPicker() {
         holidayCurrentYear = thisYear;
         holidayEditing = null;
         holidayDeleteConfirming = null;
+        _holidayExitSeq++;
         closeHolidayYearPicker();
         updateHolidayYearDisplay();
         renderHolidayGroups();
@@ -255,6 +261,7 @@ function renderHolidayYearPicker() {
                 holidayCurrentYear = y;
                 holidayEditing = null;
                 holidayDeleteConfirming = null;
+                _holidayExitSeq++;
                 closeHolidayYearPicker();
                 updateHolidayYearDisplay();
                 renderHolidayGroups();
@@ -299,70 +306,67 @@ function closeHolidayYearPicker() {
 }
 
 // 获取指定年份的分组数据
-// 返回: [{ name, isOther, sections: [{ festival, type, dates, ranges }] }]
+// 返回: [{ name, isOther, cards: [{ festival, holidayDates, workDates, holidayRanges, workRanges }] }]
+// 一个节日 = 一张卡；逐节日分组标题保持不变（标准节日在前，"其他"收尾）
 function getHolidayGroups(year) {
     const yearStr = String(year);
     const yearData = holidayData[yearStr] || { holidays: {}, workdays: {} };
     const holidays = yearData.holidays || {};
     const workdays = yearData.workdays || {};
 
-    // 收集所有条目，提取节日名
-    // sectionsMap: key = festivalName, value = { holiday: [dates], work: [dates] }
+    // sectionsMap: key = festivalName, value = { holiday: [MM-DD], work: [MM-DD] }
     const sectionsMap = {};
-
     for (const [md, name] of Object.entries(holidays)) {
+        if (!name) continue;
         if (!sectionsMap[name]) sectionsMap[name] = { holiday: [], work: [] };
         sectionsMap[name].holiday.push(md);
     }
     for (const [md, name] of Object.entries(workdays)) {
+        if (!name) continue;
         // 调休日名称去掉"调休"后缀得到节日名
         const festival = name.endsWith('调休') ? name.slice(0, -2) : name;
         if (!sectionsMap[festival]) sectionsMap[festival] = { holiday: [], work: [] };
         sectionsMap[festival].work.push(md);
     }
 
-    // 构建分组
-    const standardGroups = [];
-    const otherSections = [];
-
-    for (const festival of STANDARD_FESTIVALS) {
-        if (!sectionsMap[festival]) continue;
-        const data = sectionsMap[festival];
-        const sections = [];
-        if (data.holiday.length > 0) {
-            data.holiday.sort((a, b) => a.localeCompare(b));
-            sections.push({ festival, type: 'holiday', dates: data.holiday, ranges: mergeConsecutiveDates(data.holiday) });
-        }
-        if (data.work.length > 0) {
-            data.work.sort((a, b) => a.localeCompare(b));
-            sections.push({ festival, type: 'work', dates: data.work, ranges: mergeConsecutiveDates(data.work) });
-        }
-        if (sections.length > 0) {
-            standardGroups.push({ name: festival, isOther: false, sections });
-        }
+    function makeCard(festival, data) {
+        const holidayDates = [...data.holiday].sort((a, b) => a.localeCompare(b));
+        const workDates = [...data.work].sort((a, b) => a.localeCompare(b));
+        return {
+            festival,
+            holidayDates,
+            workDates,
+            holidayRanges: mergeConsecutiveDates(holidayDates),
+            workRanges: mergeConsecutiveDates(workDates)
+        };
     }
 
+    const standardGroups = [];
+    for (const festival of STANDARD_FESTIVALS) {
+        const data = sectionsMap[festival];
+        if (!data) continue;
+        standardGroups.push({ name: festival, isOther: false, cards: [makeCard(festival, data)] });
+    }
+
+    const otherCards = [];
     for (const [festival, data] of Object.entries(sectionsMap)) {
         if (STANDARD_FESTIVALS.includes(festival)) continue;
-        // 非标准节日，放入"其他"
-        if (data.holiday.length > 0) {
-            data.holiday.sort((a, b) => a.localeCompare(b));
-            otherSections.push({ festival, type: 'holiday', dates: data.holiday, ranges: mergeConsecutiveDates(data.holiday) });
-        }
-        if (data.work.length > 0) {
-            data.work.sort((a, b) => a.localeCompare(b));
-            otherSections.push({ festival, type: 'work', dates: data.work, ranges: mergeConsecutiveDates(data.work) });
-        }
+        otherCards.push(makeCard(festival, data));
     }
-
-    // "其他"分组内的条目按日期排序
-    otherSections.sort((a, b) => a.dates[0].localeCompare(b.dates[0]));
+    otherCards.sort((a, b) => {
+        const aKey = a.holidayDates[0] || a.workDates[0] || '';
+        const bKey = b.holidayDates[0] || b.workDates[0] || '';
+        return aKey.localeCompare(bKey);
+    });
 
     const groups = [...standardGroups];
-    if (otherSections.length > 0) {
-        groups.push({ name: '其他', isOther: true, sections: otherSections });
+    if (otherCards.length > 0) {
+        groups.push({ name: '其他', isOther: true, cards: otherCards });
     }
-
+    // 分组标题不再渲染，但内部仍用 groupKey 标识编辑/删除目标（标准节日 = 自身，其余 = 其他）
+    for (const group of groups) {
+        for (const card of group.cards) card.groupKey = group.name;
+    }
     return groups;
 }
 
@@ -412,7 +416,7 @@ function formatRangeChinese(ranges) {
     }).join('<span class="hd-sep">,</span>');
 }
 
-// 渲染分组列表
+// 渲染平铺卡片网格（不渲染逐节日分组标题；标准节日在前，"其他"按首日排序）
 function renderHolidayGroups() {
     // 重新渲染前关闭日历弹窗（编辑表单会被重建，避免弹窗悬空）
     closeHolidayCalendarPopup();
@@ -420,229 +424,182 @@ function renderHolidayGroups() {
     const container = document.getElementById('holiday-groups');
     const statsEl = document.getElementById('holiday-stats');
 
-    // 统计
     const yearStr = String(holidayCurrentYear);
     const yearData = holidayData[yearStr] || { holidays: {}, workdays: {} };
     const holidayCount = yearData.holidays ? Object.keys(yearData.holidays).length : 0;
     const workCount = yearData.workdays ? Object.keys(yearData.workdays).length : 0;
     statsEl.textContent = `假期：${holidayCount} 天 | 调休：${workCount} 天`;
 
-    container.innerHTML = '';
+    container.innerHTML = '<div class="holiday-cards" id="holiday-cards"></div>';
+    const grid = document.getElementById('holiday-cards');
 
-    // 收集所有分组卡片（含正在编辑/新增的表单）
-    const allCards = [];
+    let cardCount = 0;
     groups.forEach(group => {
-        allCards.push(renderGroup(group));
+        group.cards.forEach(card => {
+            const isEditing = holidayEditing &&
+                !holidayEditing.isAdd &&
+                holidayEditing.groupKey === card.groupKey &&
+                holidayEditing.festival === card.festival;
+            grid.appendChild(isEditing ? renderEditForm(card, false) : renderCardView(card));
+            cardCount++;
+        });
     });
 
-    // 全局添加模式：在最后追加表单卡片
     const isGlobalAdding = holidayEditing && holidayEditing.isAdd && holidayEditing.groupKey === '__global__';
     if (isGlobalAdding) {
-        allCards.push(renderEditForm(null, null, true));
-    }
-
-    if (allCards.length === 0 && !isGlobalAdding) {
-        container.innerHTML = `<div class="text-center text-theme-muted py-8">暂无数据，点击下方"添加条目"开始设置</div>`;
-    }
-
-    // 双栏布局，上下优先排列
-    const midpoint = Math.ceil(allCards.length / 2);
-    const colsHtml = `<div class="holiday-cols"><div class="holiday-col" id="holiday-col-1"></div><div class="holiday-col" id="holiday-col-2"></div></div>`;
-    container.innerHTML = colsHtml;
-    const col1 = document.getElementById('holiday-col-1');
-    const col2 = document.getElementById('holiday-col-2');
-    allCards.forEach((card, i) => {
-        if (i < midpoint) col1.appendChild(card);
-        else col2.appendChild(card);
-    });
-
-    // 全局添加条目按钮（始终显示在最下方，跨两栏）
-    if (!isGlobalAdding) {
-        const addDiv = document.createElement('div');
-        addDiv.className = 'mt-4';
-        addDiv.innerHTML = `
-            <button onclick="addEntryInGroup('__global__', '')" class="px-4 py-2 border-2 border-dashed border-theme rounded-lg hover:bg-theme-tertiary transition text-theme-secondary flex items-center gap-2 text-sm w-full justify-center">
-                <i class="fas fa-plus"></i>添加条目
-            </button>
-        `;
-        container.appendChild(addDiv);
-    }
-}
-
-// 渲染单个分组
-function renderGroup(group) {
-    const div = document.createElement('div');
-    div.className = 'holiday-group mb-4';
-
-    // 分组标题（含悬浮添加按钮，仿侧边栏新建清单样式）
-    const header = document.createElement('div');
-    header.className = 'group flex items-center justify-between pb-2 mb-2 border-b-2 border-theme';
-    const title = document.createElement('span');
-    title.className = 'text-base font-semibold text-theme-primary';
-    title.textContent = group.name;
-    header.appendChild(title);
-
-    // 分组内添加按钮（悬浮显示）
-    const isAddingInThisGroup = holidayEditing && holidayEditing.isAdd && holidayEditing.groupKey === group.name;
-    if (!isAddingInThisGroup) {
-        const addBtn = document.createElement('button');
-        const defaultFestival = group.isOther ? '' : group.name;
-        addBtn.onclick = () => addEntryInGroup(group.name, defaultFestival);
-        addBtn.className = 'text-theme-secondary hover:text-theme-primary opacity-0 group-hover:opacity-100 transition text-sm w-5 text-center flex items-center justify-center';
-        addBtn.title = '添加条目';
-        addBtn.innerHTML = `<i class="fas fa-plus"></i>`;
-        header.appendChild(addBtn);
+        grid.appendChild(renderEditForm(null, true));
     } else {
-        // 占位，保持标题右对齐
-        const placeholder = document.createElement('span');
-        placeholder.className = 'w-5';
-        header.appendChild(placeholder);
-    }
-    div.appendChild(header);
-
-    // 分组内容
-    const body = document.createElement('div');
-    body.className = 'space-y-2';
-
-    group.sections.forEach(section => {
-        const isEditing = holidayEditing &&
-            holidayEditing.groupKey === group.name &&
-            holidayEditing.type === section.type &&
-            holidayEditing.festival === section.festival;
-
-        if (isEditing) {
-            body.appendChild(renderEditForm(group, section, false));
-        } else {
-            body.appendChild(renderSectionView(group, section));
+        if (cardCount === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'holiday-empty text-center text-theme-muted py-8';
+            empty.textContent = '暂无数据，点击下方"添加假日"开始设置';
+            grid.appendChild(empty);
         }
-    });
-
-    // 分组内添加模式：显示表单
-    if (isAddingInThisGroup) {
-        body.appendChild(renderEditForm(group, null, true));
+        const addCard = document.createElement('div');
+        addCard.className = 'holiday-add-card flex items-center justify-center cursor-pointer transition';
+        addCard.innerHTML = '<i class="fas fa-plus"></i><span>添加假日</span>';
+        addCard.onclick = () => addEntryInGroup('__global__', '');
+        grid.appendChild(addCard);
     }
-
-    div.appendChild(body);
-    return div;
 }
 
-// 渲染查看模式行
-function renderSectionView(group, section) {
+// 内联 onclick 参数转义：节日名可用户输入，避免引号/尖括号破坏属性与脚本
+function _holidayJsArg(value) {
+    return JSON.stringify(String(value == null ? '' : value))
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+}
+
+// 渲染查看态卡片：标题 + 假期时间段 + 调休时间段（编辑/删除按钮悬浮显现）
+function renderCardView(card) {
     const div = document.createElement('div');
-    div.className = `holiday-section flex items-center gap-2 px-3 py-2 rounded-r-lg border border-theme border-l-4 ${section.type === 'holiday' ? 'border-l-green-400' : 'border-l-orange-400'}`;
+    div.className = 'holiday-card holiday-section';
+    // 供退场后「归位卡片」精准定位（同联系人 data-pid）
+    div.dataset.holidayFestival = card.festival;
+    div.dataset.holidayGroupKey = card.groupKey;
+    // 双击卡片空白进入编辑（与联系人卡片一致；按钮/输入控件上双击不拦截）
+    div.ondblclick = (e) => _onHolidayCardDblClick(e, card.groupKey, card.festival);
+    const festival = escapeHtml(card.festival);
 
-    const typeLabel = section.type === 'holiday' ? '假期' : '调休';
-    const typeBadgeClass = section.type === 'holiday'
-        ? 'tone-soft-green-strong'
-        : 'tone-soft-orange-strong';
+    const holidayText = card.holidayRanges.length
+        ? formatRangeChinese(card.holidayRanges)
+        : '<span class="text-theme-muted">未设置</span>';
+    const workText = card.workRanges.length
+        ? formatRangeChinese(card.workRanges)
+        : '<span class="text-theme-muted">未设置</span>';
 
-    const datesText = formatRangeChinese(section.ranges);
-
-    // 删除确认状态
+    // 删除确认状态：整卡同时删除假期与调休，按 group + festival 判定
     const isDeleteConfirming = holidayDeleteConfirming &&
-        holidayDeleteConfirming.groupKey === group.name &&
-        holidayDeleteConfirming.type === section.type &&
-        holidayDeleteConfirming.festival === section.festival;
+        holidayDeleteConfirming.groupKey === card.groupKey &&
+        holidayDeleteConfirming.festival === card.festival;
 
     const actionBtnBase = 'flex items-center justify-center w-8 h-8 flex-shrink-0 transition ';
     const deleteBtnClass = actionBtnBase + (isDeleteConfirming
         ? 'text-red-500'
         : 'text-theme-muted hover:text-red-500');
-    const deleteBtnTitle = isDeleteConfirming ? '确认删除' : '删除';
+    const deleteBtnTitle = isDeleteConfirming ? '确认删除假期与调休' : '删除整卡（假期与调休）';
     const editBtnClass = actionBtnBase + 'text-theme-muted hover:text-theme-primary';
-
-    // "其他"分组显示名称
-    const nameSpan = group.isOther
-        ? `<span class="text-sm text-theme-secondary flex-shrink-0">${section.festival}</span>`
-        : '';
+    const deleteIcon = isDeleteConfirming ? 'fa-check' : 'fa-trash';
 
     div.innerHTML = `
-        <span class="px-1.5 py-0.5 rounded text-xs font-medium ${typeBadgeClass} flex-shrink-0">${typeLabel}</span>
-        ${nameSpan}
-        <span class="text-sm text-theme-primary flex-1">${datesText}</span>
-        <div class="holiday-row-actions flex gap-1 flex-shrink-0">
-            <button onclick="editSection('${group.name}', '${section.type}', '${section.festival}')" class="${editBtnClass}" title="编辑">
-                <i class="fas fa-pen text-sm"></i>
-            </button>
-            <button onclick="deleteSection('${group.name}', '${section.type}', '${section.festival}')" class="${deleteBtnClass}" title="${deleteBtnTitle}">
-                <i class="fas fa-trash text-sm"></i>
-            </button>
+        <div class="holiday-card-head flex items-center justify-between gap-2">
+            <span class="holiday-card-title text-sm font-semibold text-theme-primary truncate" title="${festival}">${festival}</span>
+            <div class="holiday-row-actions flex gap-1 flex-shrink-0">
+                <button onclick="editCard(${_holidayJsArg(card.groupKey)}, ${_holidayJsArg(card.festival)})" class="${editBtnClass}" title="编辑">
+                    <i class="fas fa-pen text-sm"></i>
+                </button>
+                <button onclick="deleteCard(${_holidayJsArg(card.groupKey)}, ${_holidayJsArg(card.festival)})" class="${deleteBtnClass}" title="${deleteBtnTitle}">
+                    <i class="fas ${deleteIcon} text-sm"></i>
+                </button>
+            </div>
+        </div>
+        <div class="holiday-card-line flex items-center gap-2 mt-2">
+            <span class="px-1.5 py-0.5 rounded text-xs font-medium tone-soft-green-strong flex-shrink-0">假期</span>
+            <span class="text-sm text-theme-primary min-w-0">${holidayText}</span>
+        </div>
+        <div class="holiday-card-line flex items-center gap-2 mt-1.5">
+            <span class="px-1.5 py-0.5 rounded text-xs font-medium tone-soft-orange-strong flex-shrink-0">调休</span>
+            <span class="text-sm text-theme-primary min-w-0">${workText}</span>
         </div>
     `;
     return div;
 }
 
-// 渲染编辑/新增表单
-function renderEditForm(group, section, isAdd) {
+// 渲染编辑/新增表单：同格替换查看卡；一个节日同时编辑假期段与调休段
+function renderEditForm(card, isAdd) {
     const div = document.createElement('div');
-    div.className = 'holiday-edit-form px-3 py-2.5 bg-theme-tertiary rounded-lg border border-theme border-l-4 border-l-accent';
+    div.id = 'holiday-edit-form';
+    div.className = 'holiday-edit-form holiday-card-edit p-3 bg-theme-tertiary rounded-lg border border-theme border-l-4 border-l-accent';
 
     const yearStr = String(holidayCurrentYear);
 
-    // 日期范围预填
-    let dateRangeValue = '';
-    if (section && section.dates.length > 0) {
-        dateRangeValue = datesToRangeInput(section.dates, yearStr);
-    }
-
-    // 类型
-    const typeValue = section ? section.type : 'holiday';
+    // 日期范围预填（空段留空，允许不填调休）
+    const holidayValue = card && card.holidayDates.length
+        ? datesToRangeInput(card.holidayDates, yearStr)
+        : '';
+    const workValue = card && card.workDates.length
+        ? datesToRangeInput(card.workDates, yearStr)
+        : '';
 
     // 名称
     let nameValue = '';
-    if (section) {
-        nameValue = section.festival;
+    if (card) {
+        nameValue = card.festival;
     } else if (holidayEditing && holidayEditing.festival) {
         nameValue = holidayEditing.festival;
     }
 
-    const groupKey = group ? group.name : '__global__';
-    const festival = section ? section.festival : (holidayEditing ? holidayEditing.festival : '');
+    const groupKey = card ? card.groupKey : '__global__';
+    const festival = card ? card.festival : (holidayEditing ? holidayEditing.festival : '');
 
     div.innerHTML = `
-        <div class="flex items-center gap-2 mb-2">
-            <input type="text" id="holiday-edit-daterange" value="${dateRangeValue}"
-                placeholder="多个日期用 , 分隔，连续范围用 - 连接"
-                class="flex-1 px-2 py-1.5 text-sm border border-theme rounded-lg bg-theme-primary text-theme-primary"
-                aria-label="日期范围">
-            <button id="holiday-calendar-btn" onclick="openHolidayDatePicker(event)"
-                class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="选择日期">
+        <div class="relative flex items-center gap-2 mb-2" id="holiday-name-combobox-wrapper">
+            <input type="text" id="holiday-edit-name" value="${nameValue}"
+                maxlength="20"
+                placeholder="假日名称"
+                autocomplete="off"
+                class="w-full px-2 py-1.5 text-sm border border-theme rounded-lg bg-theme-primary text-theme-primary"
+                aria-label="假日名称">
+            <button type="button" onclick="toggleHolidayNameDropdown(event)"
+                class="absolute right-1 top-1/2 -translate-y-1/2 text-theme-muted hover:text-theme-primary px-1" title="选择已有名称">
+                <i class="fas fa-chevron-down text-xs"></i>
+            </button>
+            <div id="holiday-name-dropdown" class="hidden absolute left-0 right-0 mt-1 top-full max-h-48 overflow-y-auto border border-theme rounded-lg bg-theme-secondary shadow-lg z-50"></div>
+        </div>
+        <div class="holiday-edit-line flex items-center gap-2 mb-2">
+            <span class="px-1.5 py-0.5 rounded text-xs font-medium tone-soft-green-strong flex-shrink-0">假期</span>
+            <input type="text" id="holiday-edit-holiday-range" value="${holidayValue}"
+                placeholder="如 1001-1007"
+                title="多个日期用 , 分隔；连续范围用 - 连接，如 1001 - 1007 , 1010"
+                class="flex-1 min-w-0 px-2 py-1.5 text-sm border border-theme rounded-lg bg-theme-primary text-theme-primary"
+                aria-label="假期时间段">
+            <button type="button" id="holiday-calendar-btn-holiday" onclick="openHolidayDatePicker(event, 'holiday')"
+                class="flex items-center justify-center w-8 h-8 flex-shrink-0 text-theme-muted hover:text-theme-primary transition" title="选择假期日期">
                 <i class="fas fa-calendar text-sm"></i>
             </button>
         </div>
-        <div class="flex items-center gap-2">
-            <input type="hidden" id="holiday-edit-type" value="${typeValue}">
-            <div class="flex gap-1.5 flex-shrink-0">
-                <button type="button" onclick="setHolidayEditType('holiday')" data-type="holiday"
-                    class="holiday-type-btn detail-tag-pill${typeValue === 'holiday' ? ' detail-tag-pill-selected' : ''}"
-                    style="--tag-color: #22c55e">假期</button>
-                <button type="button" onclick="setHolidayEditType('work')" data-type="work"
-                    class="holiday-type-btn detail-tag-pill${typeValue === 'work' ? ' detail-tag-pill-selected' : ''}"
-                    style="--tag-color: #f97316">调休</button>
-            </div>
-            <div class="flex-1 relative" id="holiday-name-combobox-wrapper">
-                <input type="text" id="holiday-edit-name" value="${nameValue}"
-                    maxlength="20"
-                    placeholder="节日名称"
-                    autocomplete="off"
-                    class="w-full px-2 py-1.5 text-sm border border-theme rounded-lg bg-theme-primary text-theme-primary"
-                    aria-label="名称">
-                <button type="button" onclick="toggleHolidayNameDropdown(event)"
-                    class="absolute right-1 top-1/2 -translate-y-1/2 text-theme-muted hover:text-theme-primary px-1" title="选择已有名称">
-                    <i class="fas fa-chevron-down text-xs"></i>
-                </button>
-                <div id="holiday-name-dropdown" class="hidden absolute left-0 right-0 mt-1 max-h-48 overflow-y-auto border border-theme rounded-lg bg-theme-secondary shadow-lg z-50"></div>
-            </div>
-            <div class="flex gap-1 flex-shrink-0">
-                <button onclick="saveSection('${groupKey}', '${typeValue}', '${festival}', ${isAdd})"
-                    class="flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition" title="保存">
-                    <i class="fas fa-check text-sm"></i>
-                </button>
-                <button onclick="cancelHolidayEdit()"
-                    class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="取消">
-                    <i class="fas fa-times text-sm"></i>
-                </button>
-            </div>
+        <div class="holiday-edit-line flex items-center gap-2 mb-2">
+            <span class="px-1.5 py-0.5 rounded text-xs font-medium tone-soft-orange-strong flex-shrink-0">调休</span>
+            <input type="text" id="holiday-edit-work-range" value="${workValue}"
+                placeholder="可留空，如 0928"
+                title="留空表示无调休；多个日期用 , 分隔，连续范围用 - 连接"
+                class="flex-1 min-w-0 px-2 py-1.5 text-sm border border-theme rounded-lg bg-theme-primary text-theme-primary"
+                aria-label="调休时间段">
+            <button type="button" id="holiday-calendar-btn-work" onclick="openHolidayDatePicker(event, 'work')"
+                class="flex items-center justify-center w-8 h-8 flex-shrink-0 text-theme-muted hover:text-theme-primary transition" title="选择调休日期">
+                <i class="fas fa-calendar text-sm"></i>
+            </button>
+        </div>
+        <div class="flex items-center gap-2 justify-end">
+            <button type="button" onclick="saveCard(${_holidayJsArg(groupKey)}, ${_holidayJsArg(festival)}, ${isAdd})"
+                class="flex items-center justify-center w-8 h-8 text-green-500 hover:text-green-600 transition" title="保存">
+                <i class="fas fa-check text-sm"></i>
+            </button>
+            <button type="button" onclick="cancelHolidayEdit()"
+                class="flex items-center justify-center w-8 h-8 text-theme-muted hover:text-theme-primary transition" title="取消">
+                <i class="fas fa-times text-sm"></i>
+            </button>
         </div>
     `;
     // 绑定名称输入框的下拉交互
@@ -664,7 +621,7 @@ function renderEditForm(group, section, isAdd) {
     return div;
 }
 
-// 收集当前数据中所有出现过的节日名称（含标准节日）
+// 收集当前数据中所有出现过的假日名称（含标准节日）
 function _collectAllFestivalNames() {
     const names = new Set(STANDARD_FESTIVALS);
     for (const yearKey in holidayData) {
@@ -846,19 +803,25 @@ function expandDateRange(startMD, endMD, year) {
 // 自定义日历弹窗状态
 let _holidayCalViewYear = null;
 let _holidayCalViewMonth = null;
+// 当前日历归属：'holiday' | 'work'（一张卡内有两个日期框）
+let _holidayCalField = 'holiday';
 
 // 打开日期选择器（自定义日历弹窗，定位到按钮水平右侧）
-function openHolidayDatePicker(event) {
+function openHolidayDatePicker(event, field) {
     if (event) event.stopPropagation();
-    const btn = document.getElementById('holiday-calendar-btn');
+    _holidayCalField = field === 'work' ? 'work' : 'holiday';
+    const inputId = _holidayCalField === 'work'
+        ? 'holiday-edit-work-range'
+        : 'holiday-edit-holiday-range';
+    const btn = document.getElementById('holiday-calendar-btn-' + _holidayCalField);
     if (!btn) return;
 
     // 移除已存在的弹窗
     closeHolidayCalendarPopup();
 
-    // 初始化查看月份：优先用文本框中已有的日期，否则用今天
+    // 初始化查看月份：优先用对应文本框中已有的日期，否则用今天
     if (_holidayCalViewYear === null) {
-        const textInput = document.getElementById('holiday-edit-daterange');
+        const textInput = document.getElementById(inputId);
         const m = textInput && textInput.value.match(/(\d{2})(\d{2})/);
         if (m) {
             _holidayCalViewYear = holidayCurrentYear;
@@ -996,15 +959,18 @@ function renderHolidayCalendarGrid() {
     }
 }
 
-// 将选中的 MMDD 追加到文本输入框（保持原有逻辑）
+// 将选中的 MMDD 追加到当前归属的日期输入框（与弹窗提示「点击日期追加」一致）
 function applyHolidayDatePick(mmdd) {
-    const textInput = document.getElementById('holiday-edit-daterange');
+    const inputId = _holidayCalField === 'work'
+        ? 'holiday-edit-work-range'
+        : 'holiday-edit-holiday-range';
+    const textInput = document.getElementById(inputId);
     if (!textInput) return;
     const currentText = textInput.value.trim();
-    if (currentText === '' || currentText.endsWith('-') || currentText.endsWith(',') || currentText.endsWith('，') || currentText.endsWith(' ')) {
+    if (!currentText || currentText.endsWith('-') || currentText.endsWith(',') || currentText.endsWith('，') || currentText.endsWith(' ')) {
         textInput.value = currentText + mmdd;
     } else {
-        textInput.value = mmdd;
+        textInput.value = currentText + ' , ' + mmdd;
     }
     textInput.focus();
 }
@@ -1012,8 +978,8 @@ function applyHolidayDatePick(mmdd) {
 // 点击外部关闭日历弹窗
 function closeHolidayCalendarOnOutside(e) {
     const popup = document.getElementById('holiday-calendar-popup');
-    const btn = document.getElementById('holiday-calendar-btn');
-    if (popup && !popup.contains(e.target) && e.target !== btn && !btn.contains(e.target)) {
+    const btn = document.getElementById('holiday-calendar-btn-' + (_holidayCalField === 'work' ? 'work' : 'holiday'));
+    if (popup && !popup.contains(e.target) && e.target !== btn && (!btn || !btn.contains(e.target))) {
         closeHolidayCalendarPopup();
     }
 }
@@ -1027,71 +993,112 @@ function closeHolidayCalendarPopup() {
 
 // ===== 操作函数 =====
 
-// 开始编辑某个分组
-function editSection(groupKey, type, festival) {
-    holidayEditing = { groupKey, type, festival, isAdd: false };
+// 双击卡片空白进入编辑；按钮等交互控件保留自身单击行为
+function _onHolidayCardDblClick(event, groupKey, festival) {
+    const t = event && event.target;
+    if (t && t.closest && t.closest('button,a,input,textarea,select,[contenteditable]')) return;
+    editCard(groupKey, festival);
+}
+
+// 开始编辑某张节日卡
+function editCard(groupKey, festival) {
+    _holidayExitSeq++;   // 使仍在播放的退场回调失效，避免覆盖新表单（同联系人）
+    holidayEditing = { groupKey, festival, originalFestival: festival, isAdd: false };
     holidayDeleteConfirming = null;
     renderHolidayGroups();
 }
 
-// 开始添加条目（在指定分组内）
+// 开始添加假日（在指定分组内 / 末尾全局）
 function addEntryInGroup(groupKey, defaultFestival) {
-    holidayEditing = { groupKey, type: 'holiday', festival: defaultFestival || '', isAdd: true };
+    _holidayExitSeq++;
+    holidayEditing = { groupKey, festival: defaultFestival || '', originalFestival: '', isAdd: true };
     holidayDeleteConfirming = null;
     renderHolidayGroups();
     setTimeout(() => {
-        const dateInput = document.getElementById('holiday-edit-daterange');
-        if (dateInput) dateInput.focus();
+        const nameInput = document.getElementById('holiday-edit-name');
+        if (nameInput) { nameInput.focus(); nameInput.select(); }
     }, 50);
 }
 
-// 取消编辑
+// 取消编辑：先播退场，播完再重建 + 归位卡片显现
 function cancelHolidayEdit() {
+    const returning = holidayEditing && !holidayEditing.isAdd
+        ? { groupKey: holidayEditing.groupKey, festival: holidayEditing.festival }
+        : null;
     holidayEditing = null;
-    renderHolidayGroups();
+    holidayDeleteConfirming = null;
+    _holidayFinishEdit(returning);
 }
 
-// 切换编辑表单中的类型（假期/调休）
-function setHolidayEditType(type) {
-    const hidden = document.getElementById('holiday-edit-type');
-    if (hidden) hidden.value = type;
-    document.querySelectorAll('.holiday-type-btn').forEach(btn => {
-        if (btn.dataset.type === type) {
-            btn.classList.remove('detail-tag-pill');
-            btn.classList.add('detail-tag-pill-selected');
-        } else {
-            btn.classList.remove('detail-tag-pill-selected');
-            btn.classList.add('detail-tag-pill');
+// 关闭编辑：编辑卡「从下到上擦除消失」，播完（或兜底）后才重建列表并让归位卡片显现。
+// token 防止动画未播完时开启的新编辑被旧回调覆盖；reduced-motion / 无 form 时同步收尾。
+function _holidayFinishEdit(returnKey) {
+    const form = document.getElementById('holiday-edit-form');
+    const seq = ++_holidayExitSeq;
+    const finish = function () {
+        if (seq !== _holidayExitSeq) return;
+        renderHolidayGroups();
+        _holidayPlayCardReturn(returnKey);
+    };
+    const reduce = (typeof matchMedia === 'function') && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!form || reduce) { finish(); return; }
+    let done = false;
+    const once = function (e) {
+        if (e && e.target !== form) return;   // 忽略子元素动画冒泡
+        if (done) return;
+        done = true;
+        form.removeEventListener('animationend', once);
+        finish();
+    };
+    form.classList.add('holiday-form-exit');
+    form.addEventListener('animationend', once);
+    setTimeout(once, 320);   // 后台/无头环境 animationend 不触发时兜底
+}
+
+// 归位卡片「从下到上擦除显现」，与进场 holiday-form-reveal 对等
+function _holidayPlayCardReturn(returnKey) {
+    if (!returnKey) return;
+    const cards = document.querySelectorAll('.holiday-card[data-holiday-festival]');
+    for (let i = 0; i < cards.length; i++) {
+        const card = cards[i];
+        if (card.dataset.holidayFestival === returnKey.festival &&
+            card.dataset.holidayGroupKey === returnKey.groupKey) {
+            card.classList.add('holiday-card-return');
+            setTimeout(function () { card.classList.remove('holiday-card-return'); }, 400);
+            break;
         }
-    });
+    }
 }
 
-// 保存条目
-function saveSection(groupKey, originalType, originalFestival, isAdd) {
-    const dateRangeInput = document.getElementById('holiday-edit-daterange');
-    const typeSelect = document.getElementById('holiday-edit-type');
+// 保存节日卡（假期段 + 调休段一次写入）
+function saveCard(groupKey, originalFestival, isAdd) {
     const nameInput = document.getElementById('holiday-edit-name');
+    const holidayInput = document.getElementById('holiday-edit-holiday-range');
+    const workInput = document.getElementById('holiday-edit-work-range');
+    if (!nameInput || !holidayInput || !workInput) return;
 
-    if (!dateRangeInput || !typeSelect || !nameInput) return;
-
-    const dateRangeText = dateRangeInput.value.trim();
-    const type = typeSelect.value;
-    let name = nameInput.value.trim();
-
-    // 校验日期范围
-    if (!dateRangeText) {
-        showToast('请输入日期范围', 'warning');
+    const name = nameInput.value.trim();
+    if (!name) {
+        showToast('请输入假日名称', 'warning');
         return;
     }
 
-    const newDates = parseDateRangeInput(dateRangeText, holidayCurrentYear);
-    if (newDates.length === 0) {
+    const holidayText = holidayInput.value.trim();
+    const workText = workInput.value.trim();
+    if (!holidayText && !workText) {
+        showToast('请至少填写假期或调休时间段', 'warning');
+        return;
+    }
+
+    const newHolidayDates = holidayText ? parseDateRangeInput(holidayText, holidayCurrentYear) : [];
+    const newWorkDates = workText ? parseDateRangeInput(workText, holidayCurrentYear) : [];
+    if ((holidayText && newHolidayDates.length === 0) || (workText && newWorkDates.length === 0)) {
         showToast('日期格式应为 MMDD - MMDD，请重新输入', 'warning');
         return;
     }
 
     // 校验每个日期是否真实存在
-    for (const md of newDates) {
+    for (const md of [...newHolidayDates, ...newWorkDates]) {
         const [m, d] = md.split('-').map(Number);
         const testDate = new Date(holidayCurrentYear, m - 1, d);
         if (testDate.getMonth() + 1 !== m || testDate.getDate() !== d) {
@@ -1100,83 +1107,77 @@ function saveSection(groupKey, originalType, originalFestival, isAdd) {
         }
     }
 
-    // 校验名称
-    if (!name) {
-        showToast('请输入名称', 'warning');
+    // 同一天不能既是假期又是调休
+    const both = newHolidayDates.filter(md => newWorkDates.includes(md));
+    if (both.length > 0) {
+        showToast(`日期冲突：${both[0]} 不能同时是假期和调休`, 'error');
         return;
     }
 
-    // 调休类型追加"调休"后缀
-    let storedName = name;
-    if (type === 'work' && !storedName.endsWith('调休')) {
-        storedName = storedName + '调休';
+    // 名称归一：调休后缀只存在于 workdays 的存储名中
+    const baseName = name.endsWith('调休') ? name.slice(0, -2) : name;
+    if (!baseName) {
+        showToast('请输入假日名称', 'warning');
+        return;
     }
-    if (type === 'holiday' && storedName.endsWith('调休')) {
-        storedName = storedName.slice(0, -2);
-    }
+    const storedWorkName = baseName + '调休';
 
     const yearStr = String(holidayCurrentYear);
-    if (!holidayData[yearStr]) {
-        holidayData[yearStr] = { holidays: {}, workdays: {} };
-    }
+    if (!holidayData[yearStr]) holidayData[yearStr] = { holidays: {}, workdays: {} };
     if (!holidayData[yearStr].holidays) holidayData[yearStr].holidays = {};
     if (!holidayData[yearStr].workdays) holidayData[yearStr].workdays = {};
+    const holidaysObj = holidayData[yearStr].holidays;
+    const workdaysObj = holidayData[yearStr].workdays;
 
-    const targetObj = type === 'holiday' ? holidayData[yearStr].holidays : holidayData[yearStr].workdays;
-    const otherObj = type === 'holiday' ? holidayData[yearStr].workdays : holidayData[yearStr].holidays;
+    // 编辑态：收集原名下的两类日期（改名时用于迁走旧记录）
+    const originalHolidayDates = isAdd ? [] : getHolidayEntriesForFestival(yearStr, 'holiday', originalFestival);
+    const originalWorkDates = isAdd ? [] : getHolidayEntriesForFestival(yearStr, 'work', originalFestival);
+    const originalHolidaySet = new Set(originalHolidayDates);
+    const originalWorkSet = new Set(originalWorkDates);
 
-    // 收集原有日期（编辑模式下需要排除）
-    const originalDates = new Set();
-    if (!isAdd) {
-        const entries = getHolidayEntriesForFestival(yearStr, originalType, originalFestival);
-        entries.forEach(md => originalDates.add(md));
-    }
-
-    // 检查冲突
+    // 冲突检测：跨类型 + 同类型不同节日；自身原有日期放行
     const conflicts = [];
-    for (const md of newDates) {
-        // 排除自身原有日期
-        if (originalDates.has(md)) continue;
-
-        // 检查另一类型是否已有该日期
-        if (otherObj[md]) {
-            conflicts.push(`${md} 已设为${type === 'holiday' ? '调休' : '假期'}`);
+    for (const md of newHolidayDates) {
+        if (originalHolidaySet.has(md)) continue;
+        if (workdaysObj[md] && !originalWorkSet.has(md)) {
+            conflicts.push(`${md} 已设为调休`);
             continue;
         }
-
-        // 检查同类型中是否已有不同节日的该日期
-        if (targetObj[md]) {
-            const existingName = targetObj[md];
-            const existingFestival = (type === 'work' && existingName.endsWith('调休'))
-                ? existingName.slice(0, -2)
-                : existingName;
-            if (existingFestival !== name) {
-                conflicts.push(`${md} 已设为${existingName}`);
-            }
+        const existing = holidaysObj[md];
+        if (existing) {
+            const existingFestival = existing.endsWith('调休') ? existing.slice(0, -2) : existing;
+            if (existingFestival !== baseName) conflicts.push(`${md} 已设为${existing}`);
         }
     }
-
+    for (const md of newWorkDates) {
+        if (originalWorkSet.has(md)) continue;
+        if (holidaysObj[md] && !originalHolidaySet.has(md)) {
+            conflicts.push(`${md} 已设为假期`);
+            continue;
+        }
+        const existing = workdaysObj[md];
+        if (existing) {
+            const existingFestival = existing.endsWith('调休') ? existing.slice(0, -2) : existing;
+            if (existingFestival !== baseName) conflicts.push(`${md} 已设为${existing}`);
+        }
+    }
     if (conflicts.length > 0) {
         showToast('日期冲突：' + conflicts[0], 'error');
         return;
     }
 
-    // 删除原有日期（编辑模式）
-    if (!isAdd) {
-        for (const md of originalDates) {
-            delete targetObj[md];
-        }
-    }
+    // 先移除原有两类日期（支持改名与清空某一段），再写入新日期
+    for (const md of originalHolidayDates) delete holidaysObj[md];
+    for (const md of originalWorkDates) delete workdaysObj[md];
+    for (const md of newHolidayDates) holidaysObj[md] = baseName;
+    for (const md of newWorkDates) workdaysObj[md] = storedWorkName;
 
-    // 写入新日期
-    for (const md of newDates) {
-        targetObj[md] = storedName;
-    }
-
-    // 保存
     if (saveHolidayData(holidayData)) {
+        const newGroupKey = STANDARD_FESTIVALS.includes(baseName) ? baseName : '其他';
+        const returning = isAdd ? null : { groupKey: newGroupKey, festival: baseName };
         holidayEditing = null;
-        renderHolidayGroups();
+        holidayDeleteConfirming = null;
+        _holidayFinishEdit(returning);
         showToast('已保存节假日', 'success');
     }
 }
@@ -1196,13 +1197,12 @@ function getHolidayEntriesForFestival(yearStr, type, festival) {
     return dates;
 }
 
-// 删除条目（内联二次确认）
-function deleteSection(groupKey, type, festival) {
-    const confirmKey = { groupKey, type, festival };
+// 删除整卡（内联二次确认）：同时删除该节日的假期与调休日期
+function deleteCard(groupKey, festival) {
+    const confirmKey = { groupKey, festival };
 
     if (!holidayDeleteConfirming ||
         holidayDeleteConfirming.groupKey !== groupKey ||
-        holidayDeleteConfirming.type !== type ||
         holidayDeleteConfirming.festival !== festival) {
         holidayDeleteConfirming = confirmKey;
         renderHolidayGroups();
@@ -1214,18 +1214,17 @@ function deleteSection(groupKey, type, festival) {
         return;
     }
 
-    // 确认删除
+    // 确认删除：假期 + 调休一起清掉
     const yearStr = String(holidayCurrentYear);
-    const dates = getHolidayEntriesForFestival(yearStr, type, festival);
-    if (dates.length === 0) return;
+    if (!holidayData[yearStr]) return;
+    const holidaysObj = holidayData[yearStr].holidays || {};
+    const workdaysObj = holidayData[yearStr].workdays || {};
+    const holidayDates = getHolidayEntriesForFestival(yearStr, 'holiday', festival);
+    const workDates = getHolidayEntriesForFestival(yearStr, 'work', festival);
+    if (holidayDates.length === 0 && workDates.length === 0) return;
 
-    const targetObj = type === 'holiday'
-        ? (holidayData[yearStr]?.holidays || {})
-        : (holidayData[yearStr]?.workdays || {});
-
-    for (const md of dates) {
-        delete targetObj[md];
-    }
+    for (const md of holidayDates) delete holidaysObj[md];
+    for (const md of workDates) delete workdaysObj[md];
 
     if (saveHolidayData(holidayData)) {
         holidayDeleteConfirming = null;
@@ -1325,4 +1324,171 @@ function handleHolidayImport(file) {
         }
     };
     reader.readAsText(file);
+}
+
+// ==================== 工作日模式（双休/单休/大小周/自定义周期） ====================
+// 判定中枢在 data.js:isWorkday()（holidayData 恒优先 → 模式推导）；本节仅负责设置页 UI。
+// 模式休息日不属于调休范围：不会出现在月视图「班/休」标记中，仅影响工作日计算与休息日底纹。
+
+const WORKDAY_WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
+
+// 模式切换的「编辑中」状态：选了自定义周期但参数不完整时不落盘，
+// 仅保持下拉框与编辑区展示该模式；参数补全后才真正保存生效。
+let _workdayPendingType = null;
+
+function _workdayCustomComplete(c) {
+    const cc = (c && typeof c === 'object') ? c : {};
+    const n = parseInt(cc.n, 10);
+    const mm = parseInt(cc.m, 10);
+    return n >= 1 && n <= 31 && mm >= 1 && mm <= 31 &&
+        !!(typeof cc.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(cc.startDate));
+}
+
+function renderWorkdaySubSettings(resetPending) {
+    if (resetPending) _workdayPendingType = null;
+    const sel = document.getElementById('workday-mode-select');
+    const wrap = document.getElementById('workday-sub-settings');
+    if (!sel || !wrap) return;
+    const m = (typeof getWorkdayMode === 'function') ? getWorkdayMode() : { type: 'double' };
+    const savedType = (m && m.type) ? m.type : 'double';
+    const type = _workdayPendingType || savedType;
+    sel.value = ['double', 'single', 'alternating', 'custom'].indexOf(type) !== -1 ? type : 'double';
+    if (type === 'double') {
+        wrap.innerHTML = '';
+        wrap.style.display = 'none';
+        return;
+    }
+    wrap.style.display = '';
+    // 星期胶囊排布跟随设置项「周开始于」（monday → 一二三四五六日；sunday → 日一二三四五六）
+    const wsStart = (settings.weekStart === 'sunday') ? 0 : 1;
+    const weekOrder = [];
+    for (let i = 0; i < 7; i++) weekOrder.push((wsStart + i) % 7);
+    const restDayPills = (current, titlePrefix) => weekOrder.map(i =>
+        `<button class="workday-pill ${i === current ? 'workday-pill-on' : ''}" onclick="onWorkdayRestDayChange(${i})" title="${titlePrefix}每周${WORKDAY_WEEKDAY_LABELS[i]}休息">${WORKDAY_WEEKDAY_LABELS[i]}</button>`
+    ).join('');
+    if (type === 'single') {
+        wrap.innerHTML =
+            '<div class="workday-sub-row"><span class="workday-sub-label">休息日</span>' +
+            '<div class="workday-pill-group">' + restDayPills(m.restDay || 0, '') + '</div></div>';
+    } else if (type === 'alternating') {
+        // 大小周高亮随当前日期实时推算（isBigWeek(new Date())），跨周后自动落到正确档位
+        const big = (typeof isBigWeek === 'function') ? isBigWeek(new Date()) : null;
+        const rd = (Number.isInteger(m.restDay) && m.restDay >= 0 && m.restDay <= 6) ? m.restDay : 0;
+        const prevLab = WORKDAY_WEEKDAY_LABELS[(rd + 6) % 7];
+        wrap.innerHTML =
+            '<div class="workday-sub-row"><span class="workday-sub-label">本周</span>' +
+            '<div class="workday-pill-group">' +
+            `<button class="workday-pill ${big === true ? 'workday-pill-on' : ''}" onclick="onWorkdayBigSmallChange(true)" title="把本周记为大周（锚点周）">大周</button>` +
+            `<button class="workday-pill ${big === false ? 'workday-pill-on' : ''}" onclick="onWorkdayBigSmallChange(false)" title="把本周记为小周（锚点周）">小周</button>` +
+            '</div></div>' +
+            '<div class="workday-sub-row"><span class="workday-sub-label">休息日</span>' +
+            '<div class="workday-pill-group">' + restDayPills(rd, '小周') + '</div></div>' +
+            `<div class="workday-sub-hint">小周休周${WORKDAY_WEEKDAY_LABELS[rd]}；大周休周${prevLab}、周${WORKDAY_WEEKDAY_LABELS[rd]}</div>`;
+    } else if (type === 'custom') {
+        const c = (m.custom && typeof m.custom === 'object') ? m.custom : { n: '', m: '', startDate: '' };
+        wrap.innerHTML =
+            '<div class="workday-sub-row"><span class="workday-sub-label">周期</span>' +
+            '<span class="workday-sub-text">上</span>' +
+            `<input type="number" min="1" max="31" class="workday-num-input" id="workday-custom-n" value="${parseInt(c.n, 10) || ''}" onchange="onWorkdayCustomChange()">` +
+            '<span class="workday-sub-text">天 休</span>' +
+            `<input type="number" min="1" max="31" class="workday-num-input" id="workday-custom-m" value="${parseInt(c.m, 10) || ''}" onchange="onWorkdayCustomChange()">` +
+            '<span class="workday-sub-text">天</span>' +
+            '<span class="workday-sub-label workday-sub-gap">周期开启日期</span>' +
+            `<input type="date" class="workday-date-input" id="workday-custom-start" value="${c.startDate || ''}" onchange="onWorkdayCustomChange()">` +
+            '</div>' +
+            '<div class="workday-sub-hint" id="workday-custom-hint"></div>';
+        updateWorkdayCustomHint(c);
+    }
+}
+
+// 自定义周期提示行：随 N/M/开启日期实时变化（如「从2026年2月2日起上3天班、休息2天」）
+function updateWorkdayCustomHint(c) {
+    const hint = document.getElementById('workday-custom-hint');
+    if (!hint) return;
+    const cc = (c && typeof c === 'object') ? c : {};
+    const n = parseInt(cc.n, 10);
+    const mm = parseInt(cc.m, 10);
+    const startOk = typeof cc.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(cc.startDate);
+    if (n >= 1 && mm >= 1 && startOk) {
+        const d = new Date(cc.startDate + 'T00:00:00');
+        hint.textContent = '从' + d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日起上' + n + '天班、休息' + mm + '天';
+    } else if (n >= 1 && mm >= 1) {
+        hint.textContent = '从开启日期起上' + n + '天班、休息' + mm + '天；请选择周期开启日期，未指定前该模式暂不生效';
+    } else {
+        hint.textContent = '从开启日期起上 N 天班、休息 M 天；未指定开启日期前该模式暂不生效';
+    }
+}
+
+// 切换模式：保留既有参数；首次切到大小周时把当前周记为大周锚点（可在胶囊中改标）。
+// 自定义周期参数不完整时不落盘（保持原生效模式），仅进入编辑态；
+// 完整性校验与生效统一在「保存设置」（saveSettings）时进行，切换当下不弹错误提示。
+function onWorkdayModeChange(val) {
+    const m = (typeof getWorkdayMode === 'function') ? getWorkdayMode() : null;
+    const prev = (m && typeof m === 'object') ? m : {};
+    if (val === 'custom') {
+        const c = (prev.custom && typeof prev.custom === 'object') ? prev.custom : { n: '', m: '', startDate: '' };
+        if (!_workdayCustomComplete(c)) {
+            // 参数不完整：不保存、不提示，仅展开编辑态（编辑区提示行会引导填写）
+            _workdayPendingType = 'custom';
+            renderWorkdaySubSettings();
+            return;
+        }
+    }
+    _workdayPendingType = null;
+    const next = {
+        type: ['double', 'single', 'alternating', 'custom'].indexOf(val) !== -1 ? val : 'double',
+        restDay: (Number.isInteger(prev.restDay) && prev.restDay >= 0 && prev.restDay <= 6) ? prev.restDay : 0,
+        anchorDate: prev.anchorDate || '',
+        custom: (prev.custom && typeof prev.custom === 'object')
+            ? { n: prev.custom.n, m: prev.custom.m, startDate: prev.custom.startDate || '' }
+            : { n: '', m: '', startDate: '' }
+    };
+    if (next.type === 'alternating' && !next.anchorDate) {
+        const wsMonday = settings.weekStart === 'monday';
+        next.anchorDate = formatDate(getWeekStartDate(new Date(), wsMonday));
+    }
+    saveWorkdayMode(next);
+    renderWorkdaySubSettings();
+}
+
+function onWorkdayRestDayChange(day) {
+    const m = (typeof getWorkdayMode === 'function') ? getWorkdayMode() : { type: 'double' };
+    saveWorkdayMode(Object.assign({}, m, { restDay: day }));
+    renderWorkdaySubSettings();
+}
+
+// 大小周锚点：锚点周恒记为「大周」。点「本周是大周」→ 锚点=本周；点「本周是小周」→ 锚点=下周
+// （下周为大周 ⇔ 本周为小周）。奇偶关系稳定，不会随时间漂移；面板高亮每次打开按当天重新推算。
+function onWorkdayBigSmallChange(isBig) {
+    const m = (typeof getWorkdayMode === 'function') ? getWorkdayMode() : { type: 'alternating' };
+    const wsMonday = settings.weekStart === 'monday';
+    const thisWeek = getWeekStartDate(new Date(), wsMonday);
+    if (!isBig) thisWeek.setDate(thisWeek.getDate() + 7);
+    saveWorkdayMode(Object.assign({}, m, { anchorDate: formatDate(thisWeek) }));
+    renderWorkdaySubSettings();
+}
+
+// 自定义周期：N/M 校验（1–31 整数，非法回退原值并提示）。
+// 此处仅暂存参数（生效模式不变）；完整性与生效统一在「保存设置」时校验处理。
+function onWorkdayCustomChange() {
+    const m = (typeof getWorkdayMode === 'function') ? getWorkdayMode() : { type: 'double' };
+    const prevC = (m.custom && typeof m.custom === 'object') ? m.custom : { n: '', m: '', startDate: '' };
+    const nEl = document.getElementById('workday-custom-n');
+    const mEl = document.getElementById('workday-custom-m');
+    const sEl = document.getElementById('workday-custom-start');
+    if (!nEl || !mEl || !sEl) return;
+    const readNum = (el, prev) => {
+        const v = parseInt(el.value, 10);
+        if (v >= 1 && v <= 31) return v;
+        if (el.value !== '') showToast('天数需为 1–31 的整数', 'warning');
+        const fallback = (prev >= 1 && prev <= 31) ? prev : '';
+        el.value = fallback;
+        return fallback;
+    };
+    const n = readNum(nEl, parseInt(prevC.n, 10));
+    const mm = readNum(mEl, parseInt(prevC.m, 10));
+    const startDate = (sEl.value && /^\d{4}-\d{2}-\d{2}$/.test(sEl.value)) ? sEl.value : '';
+    const custom = { n: n || '', m: mm || '', startDate };
+    saveWorkdayMode(Object.assign({}, m, { custom }));
+    updateWorkdayCustomHint(custom);
 }

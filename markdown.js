@@ -878,10 +878,69 @@ function _mdBindSelectAllKeys() {
     }, true);
 }
 
+// 划选渲染文本后直接键入 = 用键入内容替换所选（与常规编辑器一致）。
+// 渲染态没有 activeTextarea，浏览器原生行为不会发生（点击落在非可编辑元素上），
+// 这里在 document 捕获阶段接管：把渲染态选区两端反推回整篇源码偏移，
+// 在源码上拼接替换，再重渲染并落到插入点所在块继续编辑。
+// 支持单字符键入、Backspace/Delete（删除所选）、Enter（所选替换为换行）；
+// 选区可跨块（源码级拼接天然支持）。组合输入法进行中不接管。
+let _mdTypeReplaceBound = false;
+function _mdBindTypeToReplaceKeys() {
+    if (_mdTypeReplaceBound) return;
+    _mdTypeReplaceBound = true;
+    document.addEventListener('keydown', function (e) {
+        if (e.isComposing || _mdEditor.composing) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!_mdEditor.target || _mdEditor.readOnly) return;
+        if (_mdEditor.activeTextarea) return; // 块编辑态内选区由 textarea 原生替换
+        const el = _mdEditorEl();
+        if (!el || el.classList.contains('hidden')) return;
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+        if (!el.contains(sel.anchorNode) || !el.contains(sel.focusNode)) return;
+        // 事件目标是其它可编辑元素（输入框/textarea/contenteditable）：用户正在那里打字，
+        // 编辑器里残留的划选不接管，放行原生输入
+        const tgt = e.target;
+        if (tgt && tgt !== document && tgt !== document.body) {
+            const tag = (tgt.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || tgt.isContentEditable) return;
+        }
+        const replace = (e.key.length === 1 && e.key !== 'Tab') ? e.key
+            : (e.key === 'Backspace' || e.key === 'Delete') ? ''
+            : (e.key === 'Enter') ? '\n'
+            : null;
+        if (replace === null) return;
+        const a = _mdSourceOffsetFromSelectionPoint(sel.anchorNode, sel.anchorOffset);
+        const b = _mdSourceOffsetFromSelectionPoint(sel.focusNode, sel.focusOffset);
+        if (a == null || b == null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const from = Math.min(a, b);
+        const to = Math.max(a, b);
+        _mdEditor.source = _mdEditor.source.slice(0, from) + replace + _mdEditor.source.slice(to);
+        _mdEditor.emptyPad = 0;
+        _mdSyncHiddenTextarea();
+        _mdScheduleSave();
+        const pos = from + replace.length;
+        _mdEditor.blocks = mdParseBlocks(_mdEditor.source);
+        _mdRenderAll();
+        _mdRerenderGlass();
+        // 落到插入点所在的块继续编辑（插入点恰在块边界时取其起始块）
+        const block = _mdEditor.blocks.find(function (x) { return pos > x.start && pos <= x.end; })
+            || _mdEditor.blocks.find(function (x) { return x.start === pos; });
+        if (block) {
+            _mdActivateBlockAt(block.start, Math.max(0, Math.min(pos - block.start, block.raw.length)));
+        } else {
+            _mdStartEmptyBlock();
+        }
+    }, true);
+}
+
 function _mdBindEditorEvents(el) {
     // Ctrl+A 两段式全选状态随编辑区重建复位（切换备注/描述、重新打开面板都会重建）
     _mdSelectAllArmed = false;
     _mdBindSelectAllKeys();
+    _mdBindTypeToReplaceKeys();
     el.addEventListener('mousedown', function (e) {
         if (e.button !== 0) return;
         const img = e.target.closest('.md-img');
@@ -1297,9 +1356,128 @@ function _mdScrollCaretIntoView(ta) {
     _mdRerenderGlass();
 }
 
+// 渲染态命中测试：把点击坐标交给浏览器，拿到渲染 DOM 上的文本节点与偏移。
+// caretRangeFromPoint（Chromium/Edge）/ caretPositionFromPoint（Firefox 标准）双通道。
+function _mdRenderedHit(wrap, e) {
+    try {
+        if (document.caretRangeFromPoint) {
+            const r = document.caretRangeFromPoint(e.clientX, e.clientY);
+            if (r && wrap.contains(r.startContainer)) {
+                return { node: r.startContainer, offset: r.startOffset };
+            }
+            return null;
+        }
+        if (document.caretPositionFromPoint) {
+            const p = document.caretPositionFromPoint(e.clientX, e.clientY);
+            if (p && wrap.contains(p.offsetNode)) {
+                return { node: p.offsetNode, offset: p.offset };
+            }
+        }
+    } catch (err) { /* 越界坐标等异常：退回兜底逻辑 */ }
+    return null;
+}
+
+// 渲染 DOM 上（node, offset）→ 块内可见文本下标。与 wrap.textContent 的拼接顺序一致。
+function _mdRenderedIndexAt(wrap, node, offset) {
+    if (node.nodeType === Node.TEXT_NODE) {
+        const walker = document.createTreeWalker(wrap, NodeFilter.SHOW_TEXT);
+        let idx = 0;
+        let n;
+        while ((n = walker.nextNode())) {
+            if (n === node) return idx + Math.max(0, Math.min(offset, n.nodeValue.length));
+            idx += n.nodeValue.length;
+        }
+        return null;
+    }
+    // 边界落在元素上（如命中块内边距）：按子节点边界累计可见文本长度
+    if (node.nodeType === Node.ELEMENT_NODE && wrap.contains(node)) {
+        let idx = 0;
+        for (let i = 0; i < node.childNodes.length && i < offset; i++) {
+            idx += (node.childNodes[i].textContent || '').length;
+        }
+        return idx;
+    }
+    return null;
+}
+
+// 可见文本下标 → 块内源码偏移。渲染文本是源码的「投影」：行内语法符号（* _ ~ `、
+// [text](url) 的包装、任务列表的 [ ]、标题/引用前缀等）在可见文本中不存在，
+// 用贪心子序列对齐把可见下标映射回源码。点在可见文本末尾之后（行尾右侧空白）→
+// 落到该块源码末尾（与用户「点到行尾 = 光标到行尾」的期望一致）。
+// 对齐失败（返回 null）时由调用方退回旧行为。
+// 特例：代码块的可见文本与 codeText 逐字符相同，直接精确映射（点击行尾不应落到闭合围栏之后）。
+function _mdMapRenderedToRaw(block, rendered, rIdx) {
+    const raw = block.raw || '';
+    if (block.type === 'code') {
+        const prefixLen = raw.indexOf('\n') + 1 || raw.length; // 首行围栏（含换行）
+        const codeLen = (block.codeText || '').length;
+        if (rIdx >= codeLen) return prefixLen + codeLen;
+        return prefixLen + rIdx;
+    }
+    if (rIdx >= rendered.length) return raw.length;
+    let i = 0;
+    for (let j = 0; j <= rIdx; j++) {
+        const ch = rendered.charAt(j);
+        while (i < raw.length && raw.charAt(i) !== ch) i++;
+        if (i >= raw.length) return null; // 对齐失败：可见文本无法回映到源码
+        if (j === rIdx) return i;         // 光标位于第 rIdx 个可见字符之前 → 取该字符的源码位置
+        i++; // 越过已匹配字符，继续对齐下一个
+    }
+    return i;
+}
+
+function _mdBlockOfWrap(wrap) {
+    const s = parseInt(wrap.dataset.mdBlockStart, 10);
+    return _mdEditor.blocks.find(function (b) { return b.start === s; }) || null;
+}
+
+// 渲染 DOM 选区边界（node, offset）→ 整篇源码偏移。
+// 文本节点：命中块内做可见→源码映射后加上块起点；
+// 元素节点：offset=0 取第一个块开头，否则向前找最近的块取其末尾
+//（覆盖「整篇选中时边界落在编辑器容器上」的情形）。
+function _mdSourceOffsetFromSelectionPoint(node, offset) {
+    if (!node) return null;
+    if (node.nodeType === Node.TEXT_NODE) {
+        const wrap = node.parentElement && node.parentElement.closest('.md-block');
+        if (!wrap) return null;
+        const block = _mdBlockOfWrap(wrap);
+        if (!block) return null;
+        const rIdx = _mdRenderedIndexAt(wrap, node, offset);
+        if (rIdx == null) return null;
+        const mapped = _mdMapRenderedToRaw(block, wrap.textContent, rIdx);
+        return mapped == null ? null : block.start + mapped;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return null;
+    if (offset === 0) {
+        const first = node.querySelector('.md-block');
+        const b = first && _mdBlockOfWrap(first);
+        return b ? b.start : null;
+    }
+    for (let i = Math.min(offset, node.childNodes.length) - 1; i >= 0; i--) {
+        const child = node.childNodes[i];
+        const w = (child.nodeType === Node.ELEMENT_NODE && child.closest)
+            ? child.closest('.md-block') : null;
+        if (w) {
+            const b = _mdBlockOfWrap(w);
+            return b ? b.end : null;
+        }
+    }
+    return null;
+}
+
 function _mdCaretFromClick(wrap, e, blockStart) {
     const block = _mdEditor.blocks.find(function (b) { return b.start === blockStart; });
     if (!block || !block.raw) return 0;
+    // 优先：浏览器命中测试（支持自动换行段落与行内任意水平位置），把渲染态命中点
+    // 反推回源码偏移；失败时退回旧行为（按行高估算行首）。
+    const hit = _mdRenderedHit(wrap, e);
+    if (hit) {
+        const rIdx = _mdRenderedIndexAt(wrap, hit.node, hit.offset);
+        if (rIdx != null) {
+            const mapped = _mdMapRenderedToRaw(block, wrap.textContent, rIdx);
+            if (mapped != null) return Math.max(0, Math.min(mapped, block.raw.length));
+        }
+    }
     const rect = wrap.getBoundingClientRect();
     const cs = getComputedStyle(wrap);
     const lineHeight = parseFloat(cs.lineHeight) || 24;

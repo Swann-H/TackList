@@ -2311,6 +2311,10 @@ function downloadBlobFile(filename, blob) {
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = summarySafeFilename(filename);
+    // 程序化 <a> 点击会冒泡到 document；任务详情面板的「点击外部关闭」会把这次
+    // 合成点击误判为点击外部，导致导出后面板被收起（沉浸态直接退回主界面）。
+    // 阻止冒泡不影响浏览器执行下载的默认行为。
+    anchor.addEventListener('click', function (event) { event.stopPropagation(); });
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);
@@ -2343,50 +2347,11 @@ async function requestSummaryFile(format, doc) {
 }
 
 function printSummaryDocument(doc) {
-    const html = renderExportPrintHtml(doc);
-    let iframe = document.getElementById('summary-print-frame');
-    if (iframe) iframe.remove();
-    iframe = document.createElement('iframe');
-    iframe.id = 'summary-print-frame';
-    iframe.setAttribute('aria-hidden', 'true');
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none;';
-    document.body.appendChild(iframe);
-
-    const win = iframe.contentWindow;
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
-
-    const cleanup = () => {
-        setTimeout(() => { if (iframe.parentNode) iframe.remove(); }, 500);
-    };
-    const trigger = () => {
-        try {
-            win.focus();
-            win.print();
-            try { win.addEventListener('afterprint', cleanup, { once: true }); }
-            catch (e) { setTimeout(cleanup, 60000); }
-        } catch (e) {
-            cleanup();
-            // 移动端/受限浏览器回退：新窗口承载打印页
-            try {
-                const popup = window.open('', '_blank');
-                if (popup) {
-                    popup.document.open();
-                    popup.document.write(html);
-                    popup.document.close();
-                    setTimeout(() => {
-                        try { popup.focus(); popup.print(); } catch (err) { /* 用户手动打印 */ }
-                    }, 300);
-                    return;
-                }
-            } catch (err) { /* 弹窗被拦截，走下方提示 */ }
-            showToast('当前浏览器不支持直接打印，请改用 Markdown 导出', 'error');
-        }
-    };
-    if (win.document.readyState === 'complete') setTimeout(trigger, 150);
-    else iframe.onload = () => setTimeout(trigger, 150);
-    setTimeout(cleanup, 120000); // 兜底清理，避免用户取消打印后残留隐藏 iframe
+    printHtmlInHiddenIframe(
+        renderExportPrintHtml(doc),
+        'summary-print-frame',
+        '当前浏览器不支持直接打印，请改用 Markdown 导出'
+    );
 }
 
 async function exportSummary(format) {

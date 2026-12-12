@@ -2976,14 +2976,18 @@ function openAddRecordDatePicker(inputEl, pickerId) {
         dayBeforeYesterday.setDate(dayBeforeYesterday.getDate() - 2);
         addDateOption('前天', dayBeforeYesterday);
 
-        // 4. 上周期最后一个工作日（显示为"上周X"；当天上班且次日休息者为周期末）
+        // 4. 上一个已完结周期的最后一个工作日（周期结算；显示保持"上周X"字样，
+        //    按目标日期所处自然周回填前缀，不向用户暴露「周期」概念）
         const currentWeekStart = getWeekStartDate(now, weekStartsOnMonday);
-        const lastWeekStart = new Date(currentWeekStart);
-        lastWeekStart.setDate(lastWeekStart.getDate() - 7);
-        const lastWeekLastWorkday = findLastWorkdayOfWeek(lastWeekStart);
-        if (lastWeekLastWorkday) {
-            const dayName = shortDayNames[lastWeekLastWorkday.getDay()];
-            addDateOption('上周' + dayName, lastWeekLastWorkday);
+        const prevCycleEnd = (typeof getPrevCycleEnd === 'function') ? getPrevCycleEnd(now) : null;
+        if (prevCycleEnd) {
+            const prevWeekStart = getWeekStartDate(prevCycleEnd, weekStartsOnMonday);
+            const backWeeks = Math.round((currentWeekStart.getTime() - prevWeekStart.getTime()) / (7 * 86400000));
+            const dayName = shortDayNames[prevCycleEnd.getDay()];
+            const label = backWeeks <= 1 ? '上周' + dayName
+                : (backWeeks === 2 ? '上上周' + dayName
+                : (prevCycleEnd.getMonth() + 1) + '月' + prevCycleEnd.getDate() + '日 周' + dayName);
+            addDateOption(label, prevCycleEnd);
         }
     });
 }

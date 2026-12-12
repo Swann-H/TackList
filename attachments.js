@@ -333,7 +333,12 @@ function _uploadAttachmentRaw(taskId, file) {
         headers: { 'Content-Type': file.type || 'application/octet-stream' },
         body: file
     }).then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (!r.ok) {
+            // 读出服务端错误正文（{"error": "..."}），把"HTTP 415"这类裸状态码变成可定位的文案
+            return r.json().catch(function () { return null; }).then(function (j) {
+                throw new Error((j && j.error) ? j.error : ('HTTP ' + r.status));
+            });
+        }
         return r.json();
     }).then(function (meta) {
         if (!meta || !meta.id) throw new Error('bad response');

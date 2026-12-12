@@ -2082,7 +2082,7 @@ function _peoplePickerAllowed(ta) {
     return !!(ta.classList && ta.classList.contains('md-block-input') && ta.closest('#task-detail-panel'));
 }
 
-// 输入钩子：光标前存在「行首/空白 + @ + 非空白查询」时打开/更新候选，否则关闭
+// 输入钩子：光标前存在「行首/空白/中文等非 ASCII 字符 + @ + 非空白查询」时打开/更新候选，否则关闭
 function peopleMentionInputHook(ta) {
     if (!_peoplePickerAllowed(ta) || !ta.isConnected) { closePeopleMentionPicker(); return; }
     const caret = ta.selectionStart;
@@ -2095,7 +2095,9 @@ function peopleMentionInputHook(ta) {
         if (/\s/.test(ch)) break;
     }
     if (at === -1) { closePeopleMentionPicker(); return; }
-    if (at > 0 && !/\s/.test(value[at - 1])) { closePeopleMentionPicker(); return; }
+    // 行首、空白后、以及中文等非 ASCII 字符后（如「要和@张三对接」）均触发；
+    // 仅当 @ 紧贴 ASCII 词字符（字母/数字、邮箱常见符号、反斜杠转义）时不触发
+    if (at > 0 && /[A-Za-z0-9_.+\-\\]/.test(value[at - 1])) { closePeopleMentionPicker(); return; }
     // 代码区内的 @ 不触发（行内代码/围栏代码块）
     if (_maskMentionCodeRegions(value)[at] !== '@') { closePeopleMentionPicker(); return; }
     const query = value.slice(at + 1, caret);

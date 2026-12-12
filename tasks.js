@@ -774,6 +774,7 @@ function showDetailPanel(taskId) {
     }
 }
 function hideDetailPanel() {
+    if (typeof closeTaskExportMenu === 'function') closeTaskExportMenu();
     _clearExtTaskDetailGuard(); // 关闭面板时移除横幅并恢复控件可编辑（3.3.2）
     openSubtaskReminderPanelId = null; // 收起子任务提醒面板展开态
     subtaskManageMode = false;         // 关闭面板时退出子任务管理模式（临时状态，不残留）
@@ -987,6 +988,8 @@ function pruneLeftoverEmptyTasks() {
 }
 
 function openTaskDetailPanel(taskId, readOnly = false, fromClick = false) {
+    // 切换任务 / 重新打开面板时，导出菜单必须收起，避免菜单锚定在上一条任务上
+    if (typeof closeTaskExportMenu === 'function') closeTaskExportMenu();
     // 过滤器配置面板与详情共用右侧槽位：先收起配置面板（不会重置其草稿以外的状态）
     if (typeof _viewConfigPanels !== 'undefined' && _viewConfigPanels.filter && _viewConfigPanels.filter.open) {
         closeViewConfigPanel('filter');
@@ -1499,10 +1502,14 @@ function saveDetailTimeConfig() {
     }
 
     if (newStartTime) {
+        // 仅在开始时间真实变化时才清除顺延保留的原始时间：
+        // 仅收起时间菜单（未改时间）不能误删 _originalStartTime，否则重复周期基准
+        // 会从原始设定时间偏移到顺延后日期，且变更检测误判为"已调整时间"弹撤销条
+        const _startUnchanged = newStartTime === (task.startTime || null) && isAllDay === !!task.isAllDay;
         task.startTime = newStartTime;
         task.isAllDay = isAllDay;
         // 手动修改时间后，清除顺延保留的原始时间
-        delete task._originalStartTime;
+        if (!_startUnchanged) delete task._originalStartTime;
     } else {
         delete task.startTime;
         task.isAllDay = false;
@@ -1671,6 +1678,8 @@ function toggleDetailMoreMenu(event) {
     if (event) event.stopPropagation();
     const group = document.getElementById('detail-more-group');
     if (!group) return;
+    // 导出菜单与「…」面板互斥：点「…」时先收起格式菜单
+    if (typeof closeTaskExportMenu === 'function') closeTaskExportMenu();
     // 每次展开前重算条目显隐（只读 / 任务模式 / 模板绑定状态可能刚变化）
     renderDetailMoreMenu();
     if (group.style.display === 'none') return;
@@ -1681,11 +1690,13 @@ function toggleDetailMoreMenu(event) {
 function closeDetailMoreMenu() {
     const group = document.getElementById('detail-more-group');
     if (!group) return;
+    // 「…」面板收起时一并收起导出格式菜单，避免菜单脱离锚点悬空
+    if (typeof closeTaskExportMenu === 'function') closeTaskExportMenu();
     group.classList.remove('more-open');
     _syncDetailMoreAria();
 }
 
-// 按当前任务 / 模式 / 只读 / 宿主环境重算三个条目的显隐与文案
+// 按当前任务 / 模式 / 只读 / 宿主环境重算四个条目的显隐与文案
 function renderDetailMoreMenu() {
     const group = document.getElementById('detail-more-group');
     if (!group) return;
@@ -1722,11 +1733,11 @@ function renderDetailMoreMenu() {
     refreshDetailMoreVisibility();
 }
 
-// 三个条目全部不可用时隐藏入口本身，避免展开一块空面板
+// 四个条目全部不可用时隐藏入口本身，避免展开一块空面板
 function refreshDetailMoreVisibility() {
     const group = document.getElementById('detail-more-group');
     if (!group) return;
-    const ids = ['detail-more-write-item', 'detail-more-template-item', 'detail-more-subtask-item'];
+    const ids = ['detail-more-write-item', 'detail-more-template-item', 'detail-more-export-item', 'detail-more-subtask-item'];
     const anyVisible = ids.some(function (id) {
         const el = document.getElementById(id);
         return el && el.style.display !== 'none';
@@ -2900,6 +2911,11 @@ function toggleSubtaskComplete(subtaskId, completed, taskId, sourceEl) {
         const isDetailTarget = (currentDetailTaskId === task.id);
         const wasCompleted = subtask.completed;
         const wasTaskCompleted = task.completed;
+        // 撤销快照：父任务可能因 updateTaskProgressFromSubtasks 被自动完成/取消完成，
+        // 这里先留住改动前的三个状态，供撤销与派生回滚使用
+        const prevSubtaskCompletedAt = subtask.completedAt;
+        const prevTaskCompletedAt = task.completedAt;
+        const prevTaskProgress = task.progress;
         subtask.completed = completed;
         if (completed) {
             subtask.completedAt = new Date().toISOString();
@@ -2915,10 +2931,41 @@ function toggleSubtaskComplete(subtaskId, completed, taskId, sourceEl) {
             updateProgressDisplay();
         }
 
-        // 因子任务全部完成而标记任务完成时，与手动完成（toggleTaskComplete）保持一致：生成下一周期重复任务
+        // 因子任务全部完成而标记任务完成时，与手动完成（toggleTaskComplete）保持一致：
+        // 生成下一周期重复任务，并入撤销栈（此前该路径无撤销入口）。
+        let autoDerivedId = null;
         if (task.completed && !wasTaskCompleted && task.repeat && task.repeat.type) {
             const nextTask = createNextRepeatTask(task);
-            if (nextTask) tasks.push(nextTask);
+            if (nextTask) {
+                tasks.push(nextTask);
+                autoDerivedId = nextTask.id;
+            }
+            const autoUndo = pushUndoEntry({
+                label: '已完成「' + (task.title || '任务') + '」',
+                kind: 'complete',
+                undo: function () {
+                    // 连同触发自动完成的子任务勾选一起回滚，避免「父任务未完成、子任务却全勾完」的不一致
+                    subtask.completed = wasCompleted;
+                    subtask.completedAt = prevSubtaskCompletedAt;
+                    task.completed = wasTaskCompleted;
+                    task.completedAt = prevTaskCompletedAt;
+                    task.progress = prevTaskProgress;
+                    if (autoDerivedId) {
+                        const di = tasks.findIndex(function (t) { return t.id === autoDerivedId; });
+                        if (di !== -1) tasks.splice(di, 1);
+                    }
+                }
+            });
+            if (typeof showUndoToast === 'function') {
+                showUndoToast('已完成「' + (task.title || '任务') + '」', function () {
+                    if (typeof _executeUndoEntry === 'function') return _executeUndoEntry(autoUndo);
+                    return { ok: false, reason: 'invalid' };
+                });
+            }
+        } else if (!task.completed && wasTaskCompleted) {
+            // 取消勾选导致父任务从完成变未完成：回滚本次完成派生出的干净实例
+            const derived = _findCleanDerivedInstance(task, prevTaskCompletedAt);
+            if (derived) tasks.splice(tasks.indexOf(derived), 1);
         }
 
         // 子任务全部完成导致父任务被标记完成时，与手动完成一致：在当前视图中播放父任务条目的塌陷动画
@@ -3259,6 +3306,7 @@ function commitDetailDateTimeInput(input) {
 }
 
 function closeTaskDetailPanel() {
+    if (typeof closeTaskExportMenu === 'function') closeTaskExportMenu();
     // FR-10：先清理未完成上传的占位并落定块编辑器（含文末空块补白回收），
     // 无论后续是关闭面板还是切回番茄概况，都不把临时内容留在正文里。
     if (typeof cleanupPendingNotePlaceholders === 'function') cleanupPendingNotePlaceholders(currentDetailTaskId);
@@ -4184,28 +4232,22 @@ function _buildTaskDateQuickItems(addDateOption, now) {
     tomorrow.setDate(tomorrow.getDate() + 1);
     addDateOption('明天', tomorrow);
 
-    // 3. 工作周期最后一个工作日（当天上班且次日休息；工作日在节假日/调休数据中判定）
+    // 3. 工作周期最后一个工作日（周期结算；文案保持「本周X/下周X」——先按周期算出目标日期，
+    //    再按该日期所处自然周回填前缀，不向用户暴露「周期」概念）
     //    注意：这里的选项文案是「本周X / 下周X」——它是通用日期快捷项，
     //    与重复规则的名称「工作周期最后一个工作日」无关，勿改为「本周期/下周期」。
     const shortDayNames = ['日', '一', '二', '三', '四', '五', '六'];
     const weekStartsOnMonday = settings.weekStart === 'monday';
     const currentWeekStart = getWeekStartDate(now, weekStartsOnMonday);
-    const thisWeekLastWorkday = findLastWorkdayOfWeek(currentWeekStart);
+    const cycleEnd = (typeof getNextCycleEnd === 'function') ? getNextCycleEnd(now) : null;
     let lastWorkdayDate = null;
     let lastWorkdayLabel = '';
-    if (thisWeekLastWorkday && thisWeekLastWorkday >= now) {
-        lastWorkdayDate = thisWeekLastWorkday;
-        lastWorkdayLabel = '本周' + shortDayNames[thisWeekLastWorkday.getDay()];
-        addDateOption(lastWorkdayLabel, thisWeekLastWorkday);
-    } else {
-        const nextWeekStart = new Date(currentWeekStart);
-        nextWeekStart.setDate(nextWeekStart.getDate() + 7);
-        const nextWeekLastWorkday = findLastWorkdayOfWeek(nextWeekStart);
-        if (nextWeekLastWorkday) {
-            lastWorkdayDate = nextWeekLastWorkday;
-            lastWorkdayLabel = '下周' + shortDayNames[nextWeekLastWorkday.getDay()];
-            addDateOption(lastWorkdayLabel, nextWeekLastWorkday);
-        }
+    if (cycleEnd) {
+        lastWorkdayDate = cycleEnd;
+        const weekDiff = Math.floor((getWeekStartDate(cycleEnd, weekStartsOnMonday).getTime() - currentWeekStart.getTime()) / (7 * 86400000));
+        const prefix = weekDiff <= 0 ? '本周' : (weekDiff === 1 ? '下周' : (weekDiff === 2 ? '下下周' : '下' + weekDiff + '周'));
+        lastWorkdayLabel = prefix + shortDayNames[cycleEnd.getDay()];
+        addDateOption(lastWorkdayLabel, cycleEnd);
     }
 
     // 4. 下周一
@@ -4966,6 +5008,12 @@ function setupDetailPanelCloseHandler() {
             return;
         }
 
+        // 任务导出格式菜单浮在详情面板之上（body 级 fixed）：菜单内点击
+        // （包括四周 padding）都属于「继续与当前任务交互」，不能顺带收起详情面板。
+        if (e.target.closest('#task-export-menu')) {
+            return;
+        }
+
         // 点击落在已打开的全屏浮层（设置/新增任务/番茄专注/命令面板等）内部时，不算「点击外部」：
         // 浮层内的普通元素（如设置面板左侧导航 <a>）此前会误关详情面板，并连带触发四象限展开态的
         // View Transition（伪元素树位于 top layer）把整页快照动画盖到浮层之上，出现层级倒挂
@@ -5139,6 +5187,14 @@ function _getNextLunarYearlyOccurrence(fromDate, task) {
  *                                              false 则保留 createNextRepeatTask 的原行为。
  * @returns {Date|null} 下一周期的 Date（保留原任务时分秒）；无法计算返回 null
  */
+// 把日期落到目标年月的合法日：1/31 的下个月是 2/28（或闰年 2/29），
+// 不能先 setMonth 再 setDate —— JS 的月份溢出会把 1/31 先滚到 3/3。
+function _setDateClampedToMonth(date, year, monthIndex, day) {
+    const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+    date.setFullYear(year, monthIndex, Math.min(Math.max(1, day), lastDay));
+    return date;
+}
+
 function getNextRepeatOccurrence(task, opts = {}) {
     if (!task || !task.repeat || !task.repeat.type) return null;
     if (!task.startTime) return null;
@@ -5160,8 +5216,12 @@ function getNextRepeatOccurrence(task, opts = {}) {
             const unit = task.repeat.unit;
             if (unit === 'days') result.setDate(result.getDate() + interval);
             else if (unit === 'weeks') result.setDate(result.getDate() + interval * 7);
-            else if (unit === 'months') result.setMonth(result.getMonth() + interval);
-            else if (unit === 'years') result.setFullYear(result.getFullYear() + interval);
+            else if (unit === 'months') {
+                const target = new Date(fromDate.getFullYear(), fromDate.getMonth() + interval, 1);
+                _setDateClampedToMonth(result, target.getFullYear(), target.getMonth(), fromDate.getDate());
+            } else if (unit === 'years') {
+                _setDateClampedToMonth(result, fromDate.getFullYear() + interval, fromDate.getMonth(), fromDate.getDate());
+            }
         } else if (task.repeat.type === 'daily') {
             result = new Date(fromDate);
             if (task.repeat.workdayOnly) {
@@ -5178,10 +5238,16 @@ function getNextRepeatOccurrence(task, opts = {}) {
             }
         } else if (task.repeat.type === 'weekly') {
             result = new Date(fromDate);
-            if (task.repeat.dayOfWeek !== undefined) {
+            // 防御历史/导入脏数据：dayOfWeek 必须是 0-6 整数，否则 while 永不相等会卡死主线程。
+            // 非法值退化为「每 7 天」而非直接拒绝，保证仍能生成下一周期。
+            const dow = task.repeat.dayOfWeek;
+            const validDow = Number.isInteger(dow) && dow >= 0 && dow <= 6;
+            if (validDow) {
                 result.setDate(result.getDate() + 1);
-                while (result.getDay() !== task.repeat.dayOfWeek) {
+                let guard = 0;
+                while (result.getDay() !== dow && guard < 7) {
                     result.setDate(result.getDate() + 1);
+                    guard++;
                 }
             } else {
                 result.setDate(result.getDate() + 7);
@@ -5190,18 +5256,20 @@ function getNextRepeatOccurrence(task, opts = {}) {
             result = _getNextLunarMonthlyOccurrence(fromDate, task);
         } else if (task.repeat.type === 'monthly') {
             result = new Date(fromDate);
-            result.setMonth(result.getMonth() + 1);
-            if (task.repeat.dayOfMonth) {
-                result.setDate(task.repeat.dayOfMonth);
-            }
+            let year = fromDate.getFullYear();
+            let month = fromDate.getMonth() + 1;
+            if (month > 11) { month = 0; year++; }
+            // 固定日优先用 repeat.dayOfMonth；没有则用起始日，保证 31 号每月都尽量落在 31 号
+            const day = task.repeat.dayOfMonth || fromDate.getDate();
+            _setDateClampedToMonth(result, year, month, day);
         } else if (task.repeat.type === 'yearly' && task.repeat.lunar) {
             result = _getNextLunarYearlyOccurrence(fromDate, task);
         } else if (task.repeat.type === 'yearly') {
             result = new Date(fromDate);
-            result.setFullYear(result.getFullYear() + 1);
             if (task.repeat.month && task.repeat.day) {
-                result.setMonth(task.repeat.month - 1);
-                result.setDate(task.repeat.day);
+                _setDateClampedToMonth(result, fromDate.getFullYear() + 1, task.repeat.month - 1, task.repeat.day);
+            } else {
+                _setDateClampedToMonth(result, fromDate.getFullYear() + 1, fromDate.getMonth(), fromDate.getDate());
             }
             if (task.repeat.beforeHoliday) {
                 // 从真实节假日数据（holidayData）解析「下一个节假日的首日」，
@@ -5266,9 +5334,53 @@ function getNextRepeatOccurrence(task, opts = {}) {
     return nextDate;
 }
 
+/**
+ * 完成瞬间把详情面板里尚未落盘的编辑同步到任务对象。
+ * 备注/描述走 500ms 防抖自动保存（scheduleWriteModeAutoSave），而完成动作会立即深拷贝
+ * task 生成下一周期实例；若在防抖窗口内完成，旧值会被带进新实例，表现为「改了详情文本
+ * 但下一周期没跟上」。这里在生成前统一同步，保证新实例与本次完成时的任务仅日期不同。
+ * 仅当面板正展示该任务时生效；批量完成等无面板场景直接跳过。
+ */
+function syncPendingDetailEditsForRepeat(task) {
+    if (!task || currentDetailTaskId !== task.id) return;
+    if (typeof detailReadOnly !== 'undefined' && detailReadOnly) return;
+
+    // 本函数只同步「内容」，不得改写调用方刚设置的完成态：
+    // applyTaskCompletionToggle 先把 task.completed 置为 true，再调用本函数；
+    // 而子任务模式下 saveSubtasksToTask → updateTaskProgressFromSubtasks 会因
+    // 子任务未全完成把完成态回滚成 false，造成「提示已完成、实际未完成、却仍派生下一周期」。
+    const completionState = {
+        completed: task.completed,
+        completedAt: task.completedAt,
+        progress: task.progress
+    };
+
+    // Markdown 书写态：先把正在编辑的块提交到隐藏 textarea，再由 applyDetailInputsToTask 读取
+    if (typeof mdEditorCommit === 'function') mdEditorCommit({ render: false });
+    // 子任务模式：把 textarea 里的即时编辑写回 task.subtasks（含时间/提醒），
+    // 且必须在 applyDetailInputsToTask 之前，后者会按最新子任务重算 notes 镜像
+    if (typeof saveSubtasksToTask === 'function' && currentTaskMode !== 'text') {
+        saveSubtasksToTask();
+    }
+    if (typeof applyDetailInputsToTask === 'function') {
+        applyDetailInputsToTask(task, { fallbackTitle: false, changeFlag: { changed: false } });
+    }
+    // 还原完成态（同步过程中只借用了内容写入，状态归调用方管）
+    task.completed = completionState.completed;
+    task.completedAt = completionState.completedAt;
+    task.progress = completionState.progress;
+
+    // 同步后 DOM 与 task 已一致，取消在途防抖，避免完成后的延迟回调再触发一次整板重渲染
+    if (_writeModeSaveTimer) {
+        clearTimeout(_writeModeSaveTimer);
+        _writeModeSaveTimer = null;
+    }
+}
+
 function createNextRepeatTask(task) {
     if (!task.repeat || !task.repeat.type) return null;
     if (!task.startTime) return null;
+    syncPendingDetailEditsForRepeat(task);
 
     const repeatMode = task.repeat.repeatMode || 'startTime';
     const baseDate = repeatMode === 'completeTime'
@@ -5284,6 +5396,16 @@ function createNextRepeatTask(task) {
     newTask.completed = false;
     newTask.completedAt = null;
     newTask.createdAt = new Date().toISOString();
+    // 新实例是全新的本地任务：不继承回收站/外部订阅状态。
+    // 附件二进制按旧 taskId 存储，元数据照搬会让新 id 拼出的 URL 全部 404，故一并清除。
+    delete newTask.deletedAt;
+    delete newTask.deletedFrom;
+    delete newTask.extSourceId;
+    delete newTask.attachments;
+    // modifiedAt 与 createdAt 对齐：既不沿用旧排序位置，也让「是否被编辑过」可判定
+    newTask.modifiedAt = newTask.createdAt;
+    // 派生来源：供「取消完成」精确回滚本次生成的实例（不误删已编辑/已使用的实例）
+    newTask.derivedFrom = { taskId: task.id, completedAt: task.completedAt || null };
     // 新任务的 startTime 即为新的重复基准，清除顺延保留的原始时间
     delete newTask._originalStartTime;
 
@@ -5301,17 +5423,55 @@ function createNextRepeatTask(task) {
         newTask.endTime = new Date(new Date(newTask.startTime).getTime() + endDiff).toISOString();
     }
 
+    // 子任务时间随主任务周期平移（与「跳过此周期」同口径，见 skipCycle 的 deltaMs 算法）：
+    // 子任务时间存的是绝对时刻，直接复制到下一周期会停在过去的日期，必须整体加周期差值。
+    // reminders 是相对提前量（分钟），与日期无关，原样带过去即可。
+    const subtaskDeltaMs = new Date(newTask.startTime).getTime() - new Date(task.startTime).getTime();
     if (newTask.subtasks && newTask.subtasks.length > 0) {
-        newTask.subtasks = newTask.subtasks.map((st, i) => ({
-            id: generateId(),
-            text: st.text,
-            completed: false,
-            originalOrder: i
-        }));
+        newTask.subtasks = newTask.subtasks.map((st, i) => {
+            let nextStartTime = null;
+            if (st.startTime) {
+                const stDate = new Date(st.startTime);
+                if (!isNaN(stDate.getTime())) {
+                    nextStartTime = new Date(stDate.getTime() + subtaskDeltaMs).toISOString();
+                }
+            }
+            return {
+                id: generateId(),
+                text: st.text,
+                completed: false,
+                completedAt: null,
+                originalOrder: i,
+                startTime: nextStartTime,
+                reminders: Array.isArray(st.reminders) ? st.reminders.slice() : []
+            };
+        });
     }
     newTask.progress = 0;
 
     return newTask;
+}
+
+/**
+ * 找到「本次完成派生出、且尚未被编辑/使用」的下一实例，供取消完成时回滚。
+ * 四个条件缺一不可：来源标记精确匹配、未完成、未编辑（modifiedAt 未变）、没有后继。
+ * 这样用户在派生实例上做过任何改动后取消完成，都不会误删数据。
+ */
+function _findCleanDerivedInstance(parentTask, completedAt) {
+    if (!parentTask || !completedAt) return null;
+    const freshDerived = tasks.filter(function (t) {
+        if (!t.derivedFrom || t.derivedFrom.taskId !== parentTask.id) return false;
+        if (t.derivedFrom.completedAt !== completedAt) return false;
+        if (t.completed) return false;
+        if (t.modifiedAt && t.createdAt && t.modifiedAt !== t.createdAt) return false;
+        return true;
+    });
+    // 已有后继的不删，避免留下孤儿孙实例
+    return freshDerived.find(function (c) {
+        return !tasks.some(function (n) {
+            return n.derivedFrom && n.derivedFrom.taskId === c.id;
+        });
+    }) || null;
 }
 
 // -------------------- 跳过此周期 / 撤销 --------------------
@@ -5572,6 +5732,7 @@ function applyTaskCompletionToggle(task, sourceEl) {
 
     let structuralChange = false;
     let derivedId = null;
+    let removedDerived = null;
     if (task.completed && task.repeat && task.repeat.type) {
         const nextTask = createNextRepeatTask(task);
         if (nextTask) {
@@ -5582,7 +5743,17 @@ function applyTaskCompletionToggle(task, sourceEl) {
         saveData();
         structuralChange = true;
     } else {
-        // 仅本任务状态变更，增量保存
+        // 取消完成：回滚本次完成派生出的「干净」下一实例，避免再次完成时生成重复任务。
+        // preState.completedAt 正是上一次完成的时间戳，可精确锁定那一次派生。
+        if (!task.completed) {
+            const derived = _findCleanDerivedInstance(task, preState.completedAt);
+            if (derived) {
+                removedDerived = derived;
+                tasks.splice(tasks.indexOf(derived), 1);
+                structuralChange = true;
+            }
+        }
+        // 仅本任务状态变更（或附带回滚派生），增量保存
         saveTaskPatch(task.id);
     }
 
@@ -5598,6 +5769,10 @@ function applyTaskCompletionToggle(task, sourceEl) {
             if (derivedId) {
                 const di = tasks.findIndex(function (t) { return t.id === derivedId; });
                 if (di !== -1) tasks.splice(di, 1);
+            }
+            // 取消完成时删掉的派生实例，撤销取消后要原样放回
+            if (removedDerived && !tasks.some(function (t) { return t.id === removedDerived.id; })) {
+                tasks.push(removedDerived);
             }
         }
     });
@@ -5750,42 +5925,57 @@ function editList(listId) {
     renderLists(true);
 }
 
+// 顺延口径判定（postponeOverdueTasks 与 updatePostponeButton 共用，保证按钮显隐与实际顺延一致）：
+//   ① 未完成、有 startTime、不在回收站（FR-02）；
+//   ② 有 endTime：判定时刻 = 结束日的 24:00（全天任务同理），即「结束日 < 今天」才算过期，
+//      结束日当天整天（含钟点已过）都算进行中，跨夜时间段任务（昨天→今天）不会被顺延；
+//   ③ 无 endTime：维持原口径「开始日 < 今天」才算过期（当天开始但钟点已过的不纳入）。
+function isTaskPostponable(task, todayStart) {
+    if (!task || !task.startTime || task.completed) return false;
+    if (task.deletedAt) return false;
+    const today = todayStart || (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; })();
+    if (task.endTime) {
+        const endDate = new Date(task.endTime);
+        endDate.setHours(0, 0, 0, 0);
+        return endDate.getTime() < today.getTime();
+    }
+    const startDate = new Date(task.startTime);
+    startDate.setHours(0, 0, 0, 0);
+    return startDate.getTime() < today.getTime();
+}
+
 function postponeOverdueTasks() {
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    
-    const overdueTasks = tasks.filter(task => {
-        if (!task.startTime || task.completed) return false;
-        // FR-02：回收站任务不参与过期顺延
-        if (task.deletedAt) return false;
-        const taskDate = new Date(task.startTime);
-        taskDate.setHours(0, 0, 0, 0);
-        return taskDate.getTime() < now.getTime();
-    });
-    
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const overdueTasks = tasks.filter(task => isTaskPostponable(task, today));
+
     if (overdueTasks.length === 0) {
         showToast('没有需要顺延的任务', 'info');
         return;
     }
-    
-    const today = new Date();
+
     overdueTasks.forEach(task => {
-        // 保留原始设定时间，供 startTime 重复模式计算下次周期使用
-        // （顺延只改本次显示日期，不应偏移重复基准）
-        if (!task._originalStartTime) {
-            task._originalStartTime = task.startTime;
-        }
-        const oldStart = new Date(task.startTime);
-        oldStart.setFullYear(today.getFullYear(), today.getMonth(), today.getDate());
-        task.startTime = oldStart.toISOString();
-        
         if (task.endTime) {
+            // 有结束时间（方案 B，用户确认）：仅把结束日搬到今天、保留原钟点；开始时间不动。
+            // 顺延后结束日 = 今天，按判定口径不再是过期任务（重复点击安全，不会反复改写）。
+            // 开始时间未变，重复基准不受影响，无需写 _originalStartTime。
             const oldEnd = new Date(task.endTime);
             oldEnd.setFullYear(today.getFullYear(), today.getMonth(), today.getDate());
             task.endTime = oldEnd.toISOString();
+        } else {
+            // 无结束时间：维持原行为——开始日搬到今天、保留钟点。
+            // 保留原始设定时间，供 startTime 重复模式计算下次周期使用
+            // （顺延只改本次显示日期，不应偏移重复基准）
+            if (!task._originalStartTime) {
+                task._originalStartTime = task.startTime;
+            }
+            const oldStart = new Date(task.startTime);
+            oldStart.setFullYear(today.getFullYear(), today.getMonth(), today.getDate());
+            task.startTime = oldStart.toISOString();
         }
     });
-    
+
     saveData();
     renderView();
     updatePostponeButton();
@@ -5795,18 +5985,11 @@ function postponeOverdueTasks() {
 function updatePostponeButton() {
     const postponeBtn = document.getElementById('postpone-btn');
     if (!postponeBtn) return;
-    
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    
-    const hasOverdue = tasks.some(task => {
-        if (!task.startTime || task.completed) return false;
-        // FR-02：回收站任务不计入过期顺延按钮（旁路 filterTasks，需单独排除）
-        if (task.deletedAt) return false;
-        const taskDate = new Date(task.startTime);
-        taskDate.setHours(0, 0, 0, 0);
-        return taskDate.getTime() < now.getTime();
-    });
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const hasOverdue = tasks.some(task => isTaskPostponable(task, today));
     
     if (hasOverdue) {
         postponeBtn.classList.remove('hidden');
@@ -6848,6 +7031,8 @@ function enterDetailWriteMode() {
 
 function exitDetailWriteMode() {
     if (!isDetailWriteMode()) return;
+    // 书写态的导出按钮即将隐藏，先收起格式菜单
+    if (typeof closeTaskExportMenu === 'function') closeTaskExportMenu();
     // 数据落盘同步做；重渲染（renderView/renderTags/renderLists）推迟到落地帧执行 ——
     // 与摘 detail-write-mode 同批微任务，JIT 只多一次合并扫描，点击响应不被整板重建拖慢。
     flushWriteModeAutoSave(true);
