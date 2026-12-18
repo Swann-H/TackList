@@ -529,13 +529,27 @@ function bindSlashCommandRawTextarea(ta) {
         e.stopPropagation();
     }, true);
 
-    // 滚动时收起（fixed 定位不跟随滚动）；面板自身内部滚动不收起
+    // 滚动时重新跟随光标定位（fixed 定位不跟随滚动）；面板自身内部滚动不处理。
+    // 不能直接关闭：输入停顿后的自动保存会重渲染主视图/侧栏并恢复 scrollTop，
+    // 该编程滚动同样会派发 scroll 事件，直接关闭会导致 / 面板在输入后一两秒被误关。
+    let _scScrollRaf = 0;
     document.addEventListener('scroll', function (e) {
-        if (!_sc.open) return;
+        if (!_sc.open || !_sc.ta) return;
         const pickerEl = document.getElementById('slash-command-picker');
         if (pickerEl && e.target && (e.target === pickerEl
             || (pickerEl.contains && pickerEl.contains(e.target)))) return;
-        closeSlashCommandPicker();
+        if (_scScrollRaf) return;
+        _scScrollRaf = requestAnimationFrame(function () {
+            _scScrollRaf = 0;
+            if (!_sc.open || !_sc.ta) return;
+            if (!_sc.ta.isConnected) { closeSlashCommandPicker(); return; }
+            const rect = _sc.ta.getBoundingClientRect();
+            if (rect.bottom < 0 || rect.top > window.innerHeight) {
+                closeSlashCommandPicker();
+                return;
+            }
+            _scPosition();
+        });
     }, true);
     window.addEventListener('resize', function () {
         if (_sc.open) _scPosition();
