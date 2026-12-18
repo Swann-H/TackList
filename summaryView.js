@@ -121,11 +121,12 @@ function formatSummaryTaskTime(task) {
     return startText;
 }
 
-// 任务进度：优先取 task.progress；没有设置但有部分子任务完成时，按子任务比例兜底
+// 任务进度：优先取 task.progress；子任务模式下没有设置但有部分子任务完成时，按子任务比例兜底
+// （文本模式不回落子任务，避免历史残留的子任务数据干扰摘要进度）
 function getSummaryTaskProgress(task) {
     let progress = Number(task && task.progress);
     if (!isFinite(progress)) progress = 0;
-    if (progress <= 0 && task && Array.isArray(task.subtasks)) {
+    if (progress <= 0 && task && task.mode === 'subtasks' && Array.isArray(task.subtasks)) {
         const items = task.subtasks.filter(st => st && String(st.text || '').trim());
         const done = items.filter(st => st.completed).length;
         if (done > 0 && items.length > 0) progress = Math.round((done / items.length) * 100);

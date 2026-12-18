@@ -6,6 +6,10 @@ let _commandPaletteDebounceTimer = null;
 // —— 候选面板状态（仿输入法候选词：~ 触发清单候选、# 触发标签候选）——
 let _cpCandidates = null; // { type:'list'|'tag', prefix:'~'|'#', start, end, query, items:[{name,color,selected,isCurrent}], activeIndex, virtual }
 let _cpDelToken = null;   // 已武装的识别块（双退格整删用）：{ start, text }
+let _cpDismissed = null;  // 候选粘性静默记忆（双段 Esc 第一段写入）：{ start, queryLength }；
+                          // 同一触发符位置继续输入（query 未缩短）不再弹出，退格缩短/移动光标即失效
+let _cpEscDown = false;   // 本次 Esc 按键已被候选消费（keyup 前持续生效）：防止同一次按键的
+                          // 自动重复或重复 keydown 把「摆脱候选」放大成「关闭整个面板」
 let _cpDraft = null;      // 未完成草稿：误触遮罩空白关闭面板时保留（文本+光标），下次呼出恢复；
                           // Esc 关闭 / Enter 创建成功后清空（主动放弃 / 已消费）
 let _cpPresetMention = null; // FR-10「给 TA 新建任务」预置提及：{ personId, text }；
@@ -47,8 +51,17 @@ function openCommandPalette() {
     overlay.style.background = 'rgba(0,0,0,0.45)';
     overlay.style.backdropFilter = 'blur(4px)';
     overlay.onclick = function(e) {
+        if (e.target !== overlay) return;
+        // 候选面板打开：点击遮罩仅摆脱候选（粘性静默），面板保持可继续编辑；
+        // 再次点击遮罩才关闭整个面板，与双段 Esc 口径一致
+        if (_cpCandidates) {
+            dismissCommandPaletteCandidates();
+            const inp = document.getElementById('command-palette-input');
+            if (inp) inp.focus(); // 遮罩点击会让输入框失焦，重新聚焦保证摆脱后无缝继续输入
+            return;
+        }
         // 误触遮罩空白：关闭但保留草稿（下次呼出恢复输入到一半的文本）
-        if (e.target === overlay) closeCommandPalette(true);
+        closeCommandPalette(true);
     };
 
     const palette = document.createElement('div');
@@ -93,9 +106,11 @@ function openCommandPalette() {
     overlay.appendChild(palette);
     document.body.appendChild(overlay);
 
-    // 每次打开都是全新 DOM，候选/双退格状态一并复位
+    // 每次打开都是全新 DOM，候选/双退格/静默状态一并复位
     _cpCandidates = null;
     _cpDelToken = null;
+    _cpDismissed = null;
+    _cpEscDown = false;
 
     const input = document.getElementById('command-palette-input');
     input.focus();
@@ -105,6 +120,7 @@ function openCommandPalette() {
 
     input.addEventListener('keydown', handleCommandPaletteKeydown);
     input.addEventListener('input', handleCommandPaletteInput);
+    input.addEventListener('blur', function () { _cpEscDown = false; });
     // 纯光标移动（方向键/鼠标点击）不触发 input 事件，需单独同步候选状态
     input.addEventListener('keyup', handleCommandPaletteKeyup);
     input.addEventListener('mouseup', handleCommandPaletteMouseUp);
@@ -136,6 +152,8 @@ function closeCommandPalette(keepDraft) {
         : null;
     _cpCandidates = null;
     _cpDelToken = null;
+    _cpDismissed = null;
+    _cpEscDown = false;
     if (_commandPaletteDebounceTimer) {
         clearTimeout(_commandPaletteDebounceTimer);
         _commandPaletteDebounceTimer = null;
@@ -163,6 +181,8 @@ function closeCommandPaletteKeepDetail() {
     _cpDraft = null; // 主动关闭，不保留草稿
     _cpCandidates = null;
     _cpDelToken = null;
+    _cpDismissed = null;
+    _cpEscDown = false;
     if (_commandPaletteDebounceTimer) {
         clearTimeout(_commandPaletteDebounceTimer);
         _commandPaletteDebounceTimer = null;
@@ -185,8 +205,22 @@ function handleCommandPaletteKeydown(e) {
 
     const input = document.getElementById('command-palette-input');
 
+    // 非 Esc 按键：复位 Esc 消费标记（防止 keyup 丢失时永久吞 Esc）
+    if (e.key !== 'Escape' && _cpEscDown) _cpEscDown = false;
+
     if (e.key === 'Escape') {
         e.preventDefault();
+        // 双段 Esc：候选面板打开时第一次仅摆脱候选（粘性静默，输入保留），
+        // 第二次 Esc 才关闭整个命令面板（与 /s 搜索模式的两段式 Esc 口径一致）
+        if (_cpCandidates) {
+            e.stopPropagation();
+            dismissCommandPaletteCandidates();
+            _cpEscDown = true; // 本次 Esc 按键已消费，重复 keydown 继续吞掉
+            return;
+        }
+        // Esc 连击/按键重复保护：同一次 Esc 按键（含自动重复）在候选关闭后继续吞掉，
+        // 不关闭整个面板
+        if (e.repeat || _cpEscDown) { e.stopPropagation(); return; }
         // 搜索结果已在右侧浮层模式打开详情：一次 Esc 关闭命令面板并保留详情，
         // 直接落回普通编辑界面（不再走「先清空查询词」那一段）
         if (typeof _taskDetailModalMode !== 'undefined' && _taskDetailModalMode) {
@@ -216,6 +250,14 @@ function handleCommandPaletteKeydown(e) {
                 _cpCandidates.activeIndex = (_cpCandidates.activeIndex + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
                 renderCommandPaletteCandidates();
             }
+            return;
+        }
+        // Ctrl/⌘+Enter 确认联系人候选（与详情栏统一；Enter 仍为创建任务）
+        if (_cpCandidates.type === 'person' && e.key === 'Enter'
+            && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (_cpCandidates.items.length > 0) applyCommandPaletteCandidate(_cpCandidates.activeIndex);
             return;
         }
         // Tab 确认候选：Tab 不经过输入法（IME）处理，preventDefault 可 100% 拦截默认行为，
@@ -436,8 +478,13 @@ function executeCommandPalette() {
         closeCommandPalette();
         if (r.results.length === 0) { showToast('没有匹配的任务', 'info'); return; }
         enterBatchSelectMode(r.results.map(function (t) { return t.id; }));
-        showToast('已选中 ' + r.results.length + ' 项' +
-            (r.total > r.results.length ? '（共 ' + r.total + ' 条匹配，仅选中前 ' + r.results.length + ' 条）' : ''), 'success');
+        if (r.total > r.results.length) {
+            // 双行：第1行「已选中 N 项 · SUCCESS」，第2行余量说明（有截断时才启用组合第 1 行）
+            showToast('共 ' + r.total + ' 条匹配，仅选中前 ' + r.results.length + ' 条', 'success', null,
+                { line1: '已选中 ' + r.results.length + ' 项' });
+        } else {
+            showToast('已选中 ' + r.results.length + ' 项', 'success');
+        }
         return;
     }
 
@@ -480,21 +527,39 @@ function _isTemplateTokenAtStart(value, start) {
     return start === 0 || value.slice(0, start).trim() === '';
 }
 
+// @ 联系人 token：反向扫描 + 查询字符集口径（与详情栏一致）。
+// 仅字母/数字/姓名中点可继续构成查询；空白、标点、符号、|、@ 均终止当前提及。
+function _findCommandPalettePersonToken(value, cursor) {
+    if (typeof _isMentionQueryChar !== 'function') return null;
+    let start = -1;
+    for (let i = cursor - 1; i >= 0 && cursor - i <= 31; i--) {
+        const ch = value[i];
+        if (ch === '@') { start = i; break; }
+        if (!_isMentionQueryChar(ch)) return null;
+    }
+    if (start === -1) return null;
+    // @ 前仅排除英文/数字（邮箱 a@b.com、URL 等）；中文正文或标点后紧跟 @ 也允许弹候选，
+    // 选中后由 applyCommandPaletteCandidate 保持「文本 @」的既有写法（自动补前导空格）
+    if (start > 0 && /[A-Za-z0-9._%+-]/.test(value[start - 1])) return null;
+    let end = cursor;
+    while (end < value.length && _isMentionQueryChar(value[end])) end++;
+    return { type: 'person', prefix: '@', start: start, end: end, query: value.slice(start + 1, cursor) };
+}
+
 // 光标所在的 ~/#/* token 视为「组字中」：光标位于触发符之后、token 内部或紧随 token 末尾
 // ⚠️ FR-09-3：触发符硬编码在这个字符类里，新增触发符必须先改这里，仅加分支不生效
 function findCommandPaletteCandidateToken(value, cursor) {
-    const re = /([~#*@])([^\s|]*)/g;
+    const personToken = _findCommandPalettePersonToken(value, cursor);
+    if (personToken) return personToken;
+    const re = /([~#*])([^\s|]*)/g;
     let m;
     while ((m = re.exec(value)) !== null) {
         const start = m.index;
         const end = start + m[0].length;
         if (m[1] === '*' && !_isTemplateTokenAtStart(value, start)) continue;
-        // @ 前仅排除英文/数字（邮箱 a@b.com、URL 等）；中文正文或标点后紧跟 @ 也允许弹候选，
-        // 选中后由 applyCommandPaletteCandidate 保持「文本 @」的既有写法（自动补前导空格）
-        if (m[1] === '@' && start > 0 && /[A-Za-z0-9._%+-]/.test(value[start - 1])) continue;
         if (cursor > start && cursor <= end) {
             const type = m[1] === '~' ? 'list'
-                : (m[1] === '#' ? 'tag' : (m[1] === '@' ? 'person' : 'template'));
+                : (m[1] === '#' ? 'tag' : 'template');
             return { type: type, prefix: m[1], start, end, query: m[2] };
         }
     }
@@ -620,13 +685,44 @@ function updateCommandPaletteCandidates() {
     }
 
     const token = findCommandPaletteCandidateToken(value, input.selectionStart);
-    if (!token) { hidePanel(); return; }
+    if (!token) {
+        // 输入终止标点/符号（中点除外）结束当前 @ 提及：记入粘性静默后再收起面板，
+        // 继续输入不再重弹；退格缩短 query / 删 @ 后恢复
+        const cur = input.selectionStart;
+        const prev = _cpCandidates;
+        if (prev && !prev.virtual && prev.type === 'person' && prev.start >= 0
+            && cur > prev.start && value.charAt(prev.start) === '@'
+            && value.slice(prev.start + 1, cur).split('').some(function (ch) { return !_isMentionQueryChar(ch); })) {
+            _cpDismissed = { start: prev.start, queryLength: prev.query.length };
+        }
+        hidePanel(); return;
+    }
 
-    _cpCandidates = Object.assign(token, {
-        items: buildCommandPaletteItems(token.type, token.query, value),
-        activeIndex: 0
-    });
+    // 粘性静默：Esc 摆脱候选后，同一触发符位置继续输入（query 未缩短）不再弹出；
+    // 记忆长度取 max(1)：触发符后未输入内容就 Esc 的，随后补打字符同样静默，退格删回空触发符仍可重新浏览。
+    // 静默检查放在候选构建之前，命中时面板保持隐藏
+    if (_cpDismissed && token.start === _cpDismissed.start
+        && token.query.length >= Math.max(_cpDismissed.queryLength, 1)) { hidePanel(); return; }
+
+    const items = buildCommandPaletteItems(token.type, token.query, value);
+    // 无匹配即隐藏（~清单/#标签/*模板）：未匹配 query 的创建意图由 NLP 预览区承担反馈
+    // （# 待创建标签灰色胶囊），token 的解析功能与面板显示解耦；退格/改写到有匹配时自然重开
+    if (!items.length) { hidePanel(); return; }
+
+    _cpDismissed = null;
+    _cpCandidates = Object.assign(token, { items: items, activeIndex: 0 });
     renderCommandPaletteCandidates();
+}
+
+// 双段 Esc 第一段：摆脱候选面板并记入粘性静默（输入保留，继续输入不重弹）。
+// 仅真实 token 面板写记忆：标签/联系人多选的虚拟面板不锚定 token，本身随任意输入消失，无需静默
+function dismissCommandPaletteCandidates() {
+    if (_cpCandidates && !_cpCandidates.virtual && _cpCandidates.start >= 0) {
+        _cpDismissed = { start: _cpCandidates.start, queryLength: _cpCandidates.query.length };
+    }
+    _cpCandidates = null;
+    const box = document.getElementById('command-palette-candidates');
+    if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
 }
 
 // 候选胶囊区高度自适应：浮层悬浮在命令面板上方，按面板顶部实际可用空间决定最多显示几行。
@@ -663,9 +759,18 @@ function renderCommandPaletteCandidates() {
         : (c.type === 'template' ? '模板' : (c.type === 'person' ? '联系人' : '标签'));
     const icon = c.type === 'list' ? 'fa-list-ul'
         : (c.type === 'template' ? 'fa-layer-group' : (c.type === 'person' ? 'fa-user-group' : 'fa-tags'));
+    const activeItem = c.items[c.activeIndex];
+    const confirmText = c.type === 'template'
+        ? '按模板创建任务'
+        : (c.type === 'person'
+            ? (activeItem && activeItem.create ? '创建联系人' : '设置联系人')
+            : '设置任务' + label);
+    const confirmKeys = c.type === 'person'
+        ? `<kbd class="${kbd}">Tab</kbd>/<kbd class="${kbd}">Ctrl+Enter</kbd>`
+        : `<kbd class="${kbd}">Tab</kbd>`;
     const hint = `<span class="ml-auto flex items-center gap-3 whitespace-nowrap">
             <span class="flex items-center gap-1"><kbd class="${kbd}">↑↓</kbd>切换</span>
-            <span class="flex items-center gap-1"><kbd class="${kbd}">Tab</kbd>${c.type === 'template' ? '按模板创建任务' : '设置任务' + label}</span>
+            <span class="flex items-center gap-1">${confirmKeys}${confirmText}</span>
         </span>`;
 
     if (c.items.length === 0) {
@@ -745,7 +850,7 @@ function applyCommandPaletteCandidate(idx) {
                 showToast('已存在同名联系人：' + it.name, 'warning');
                 return;
             }
-            showToast('已创建联系人：' + person.name, 'success');
+            showToast(person.name, 'success', null, { line1: '已创建联系人' });
         }
         if (!person) return;
         const pv = input.value;
@@ -858,14 +963,23 @@ function findCommandPaletteChunks(value) {
     let m = /!!!|!!|!/.exec(value); // ! 优先级（提取顺序与 parseNLPInput 一致）
     if (m) take(m.index, m.index + m[0].length);
 
-    const tokenRe = /([~#*@])([^\s|!]+)/g; // ~清单 / #标签 / *模板 / @联系人（! 已被优先级提取，不并入 token 名）
+    const tokenRe = /([~#*])([^\s|!]+)/g; // ~清单 / #标签 / *模板（! 已被优先级提取，不并入 token 名）
     while ((m = tokenRe.exec(value)) !== null) {
         if (m[1] === '*' && !_isTemplateTokenAtStart(value, m.index)) continue;
-        // @ 前紧贴 ASCII 词字符（邮箱等）时不当作可整删的提及块；中文/标点后紧跟 @ 同样视为提及
-        if (m[1] === '@' && m.index > 0 && /[A-Za-z0-9_.+\-\\]/.test(value[m.index - 1])) continue;
         // `~` 夹在两个日期之间时是区间分隔符，不是清单前缀
         if (m[1] === '~' && nlpIsDateRangeTilde(value, m.index)) continue;
         take(m.index, m.index + m[0].length);
+    }
+    // @ 联系人：按查询字符集扫描，遇标点/空白/@ 截止（与候选边界一致）；
+    // @ 前紧贴 ASCII 词字符（邮箱等）时不当作可整删的提及块
+    for (let i = 0; i < value.length; i++) {
+        if (value[i] !== '@') continue;
+        if (mask[i] === '\u0000') continue; // 已被 ~/#/* token 覆盖
+        if (i > 0 && /[A-Za-z0-9_.+\-\\]/.test(value[i - 1])) continue;
+        let j = i + 1;
+        while (j < value.length && _isMentionQueryChar(value[j])) j++;
+        if (j > i + 1) take(i, j);
+        i = j - 1;
     }
 
     const masked = mask.join('');
@@ -977,6 +1091,7 @@ function renderCommandPalettePreview() {
 }
 
 function handleCommandPaletteKeyup(e) {
+    if (e.key === 'Escape') { _cpEscDown = false; return; }
     if (e.isComposing) return;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
         updateCommandPaletteCandidates();
@@ -1427,7 +1542,7 @@ function _renderSearchRow(task, idx, keywords) {
                 ${_extTaskIconHtml(task)}<div class="flex-1 min-w-0"><span class="flex items-center block text-sm ${task.completed ? 'text-theme-secondary' : 'text-theme-primary'} truncate min-w-0">${_highlightText(task.title || '新任务', keywords)}</span>${snippet ? `<span class="block text-xs text-theme-muted truncate mt-0.5">${snippet}</span>` : ''}</div>
                 <div class="flex items-center gap-2 flex-shrink-0 text-xs text-theme-primary whitespace-nowrap">
                     ${tagCapsules}
-                    ${progress > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-flag text-accent-light"></i>${progress}%</span>` : ''}
+                    ${renderTaskProgressBadge(progress, { iconClass: 'text-accent-light' })}
                     ${focusMinutes > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-stopwatch text-red-400"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
                     ${listName ? `<span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background-color: ${listColor}"></span><span class="hidden sm:inline">${listName}</span></span>` : ''}
                 </div>
@@ -3034,7 +3149,8 @@ function createTaskFromNLP(parsed) {
         peopleIds: [],
         waitingForIds: [],
         subtasks: [{ id: generateId(), text: '', completed: false, originalOrder: 0, startTime: null, reminders: [] }],
-        progress: 0
+        progress: 0,
+        progressSource: 'manual'
     };
 
     // 人员功能：自然语言可能带 @提及，创建时按正文重算派生缓存
@@ -3050,8 +3166,8 @@ function createTaskFromNLP(parsed) {
     renderLists();
     renderView();
 
-    // 2行消息提示：第1行状态词（SUCCESS），第2行"任务标题（任务时间）"
-    showToast(buildTaskToastMessage(newTask), 'success');
+    // 双行消息提示：第1行「添加任务成功 · SUCCESS」，第2行"任务标题（任务时间）"
+    showToast(buildTaskToastMessage(newTask), 'success', null, { line1: '添加任务成功' });
 }
 
 // ==================== 快捷键系统 ====================

@@ -19,7 +19,11 @@ let _attachmentsExpanded = false;   // 「显示全部」展开态（>9 张时�
 let _attachmentsTaskId = null;      // 上次渲染的任务 id（切换任务时复位展开态）
 const ATTACHMENT_GRID_LIMIT = 9;    // V6-8：超过 9 张先给「显示更多」，避免首屏过长
 let _attLightboxEl = null;
+let _attEscHandler = null;          // lightbox 的 Esc 关闭监听（打开时挂、关闭时摘）
 let _attObserver = null;
+// 删除两击确认（模板管理页同款）：首击图标变红 + 3s 超时复原，二击执行
+let _attDeleteConfirmKey = null;
+let _attDeleteConfirmTimer = null;
 
 // ---- 能力探测 ----
 function probeAttachmentSupport() {
@@ -142,6 +146,7 @@ function refreshDetailAttachmentTrigger(task) {
         '<i class="fas fa-paperclip"></i><span>附件</span>' +
         (hasList
             ? '<span class="att-count">(' + list.length + ')</span>' +
+              '<i class="fas fa-folder-open att-open-folder" title="打开所在文件夹"></i>' +
               '<i class="fas fa-chevron-' + (collapsed ? 'right' : 'down') + ' att-chevron"></i>'
             : '');
     btn.addEventListener('click', onDetailAttachmentTrigger);
@@ -160,6 +165,11 @@ function onDetailAttachmentTrigger(e) {
     if (e) { e.preventDefault(); e.stopPropagation(); }
     const task = tasks.find(t => t.id === currentDetailTaskId);
     if (!task) return;
+    // 「打开所在文件夹」图标：只开目录，不参与折叠/展开
+    if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('.att-open-folder')) {
+        if (_attachmentsOf(task).length > 0) revealAttachmentFolder(task.id);
+        return;
+    }
     // 有附件 → 折叠/展开；无附件 → 直接走添加（与旧标题入口一致）
     if (_attachmentsOf(task).length > 0) {
         toggleAttachmentsSection();
@@ -212,29 +222,69 @@ function _layoutAttachmentTrigger() {
 }
 
 function _attachmentGridHtml(task, list, canUpload, canEdit) {
-    const shown = (_attachmentsExpanded || list.length <= ATTACHMENT_GRID_LIMIT)
-        ? list
-        : list.slice(0, ATTACHMENT_GRID_LIMIT);
-    const more = list.length - shown.length;
-    const cells = shown.map(function (att) {
+    // 展示顺序与上传顺序解耦：图片在前、非图片在后，各自内部保持上传顺序。
+    const ordered = list
+        .map(function (att, idx) { return { att: att, idx: idx, img: isInlineImage(att) }; })
+        .sort(function (a, b) { return (b.img - a.img) || (a.idx - b.idx); })
+        .map(function (x) { return x.att; });
+    const shown = (_attachmentsExpanded || ordered.length <= ATTACHMENT_GRID_LIMIT)
+        ? ordered
+        : ordered.slice(0, ATTACHMENT_GRID_LIMIT);
+    const more = ordered.length - shown.length;
+    const imgCount = shown.filter(isInlineImage).length;
+    const fileCount = shown.length - imgCount;
+    // 文件区另起一行：用空单元补齐图片区最后一行的剩余列，首张文件卡不与图片同行。
+    const padCount = (imgCount > 0 && fileCount > 0) ? (3 - (imgCount % 3)) % 3 : 0;
+    const cells = [];
+    let padsInserted = false;
+    shown.forEach(function (att) {
+        // 占位格必须排在图片之后、首张文件卡之前：排前面会把图片挤到右侧
+        if (!padsInserted && !isInlineImage(att)) {
+            padsInserted = true;
+            for (let i = 0; i < padCount; i++) {
+                cells.push('<div aria-hidden="true" style="pointer-events:none"></div>');
+            }
+        }
         const url = attachmentUrl(task.id, att.id);
         const name = escapeHtml(att.name || '文件');
         const size = formatAttachmentSize(att.size);
-        const inner = isInlineImage(att)
-            ? '<img data-att-src="' + url + '" alt="' + name + '" class="w-full h-full object-cover" style="opacity:0;transition:opacity .18s ease">'
-            : '<div class="w-full h-full flex flex-col items-center justify-center text-theme-muted gap-1">' +
-                  '<i class="fas ' + _attachmentFileIcon(att.mime) + ' text-lg"></i>' +
-                  '<span class="text-[10px]">' + size + '</span>' +
-              '</div>';
-        const removeBtn = canEdit
-            ? '<button type="button" class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/55 text-white text-[10px] opacity-0 group-hover:opacity-100 transition flex items-center justify-center" ' +
-                'onclick="event.stopPropagation(); removeAttachment(\'' + task.id + '\',\'' + att.id + '\')" title="移除附件"><i class="fas fa-times"></i></button>'
+        const inline = isInlineImage(att);
+        const confirming = _attDeleteConfirmKey === task.id + '/' + att.id;
+        if (inline) {
+            const removeBtn = canEdit
+                ? '<button type="button" class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/55 text-white text-[10px] opacity-0 group-hover:opacity-100 transition flex items-center justify-center' + (confirming ? ' att-img-del-confirm' : '') + '" ' +
+                    'onclick="event.stopPropagation(); requestRemoveAttachment(\'' + task.id + '\',\'' + att.id + '\')" title="' + (confirming ? '再点一次确认删除' : '移除附件') + '"><i class="fas fa-times"></i></button>'
+                : '';
+            cells.push('<div class="relative group rounded-lg overflow-hidden border border-theme bg-theme-tertiary" style="aspect-ratio:1/1">' +
+                '<button type="button" class="w-full h-full block" onclick="openAttachmentPreview(\'' + task.id + '\',\'' + att.id + '\')" title="' + name + '">' +
+                    '<img data-att-src="' + url + '" alt="' + name + '" class="w-full h-full object-cover" style="opacity:0;transition:opacity .18s ease">' +
+                '</button>' +
+                removeBtn +
+                '<div class="absolute bottom-0 left-0 right-0 px-1.5 py-1 bg-gradient-to-t from-black/65 to-transparent text-[10px] text-white truncate pointer-events-none">' + name + '</div>' +
+            '</div>');
+            return;
+        }
+        // 非图片：整行卡。左侧「图标 + 文件名」单击 = 可预览类型新标签页打开，
+        // 否则打开所在文件夹；右侧模板管理页同款 32px 图标钮（仅图标 + title 悬浮提示）：
+        // 复制文件名 / 删除（两击变红确认，模板页同款）。
+        // 「打开所在文件夹」统一收口到附件区块头部的文件夹图标（revealAttachmentFolder）。
+        const deleteBtn = canEdit
+            ? '<button type="button" class="att-action-btn att-action-del' + (confirming ? ' is-confirming' : '') + '" ' +
+                'onclick="requestRemoveAttachment(\'' + task.id + '\',\'' + att.id + '\')" title="' + (confirming ? '再点一次确认删除' : '删除') + '"><i class="fas fa-trash text-sm"></i></button>'
             : '';
-        return '<div class="relative group rounded-lg overflow-hidden border border-theme bg-theme-tertiary" style="aspect-ratio:1/1">' +
-            '<button type="button" class="w-full h-full block" onclick="openAttachmentPreview(\'' + task.id + '\',\'' + att.id + '\')" title="' + name + '">' + inner + '</button>' +
-            removeBtn +
-            '<div class="absolute bottom-0 left-0 right-0 px-1.5 py-1 bg-gradient-to-t from-black/65 to-transparent text-[10px] text-white truncate pointer-events-none">' + name + '</div>' +
-        '</div>';
+        cells.push('<div class="att-file-card relative group rounded-lg overflow-hidden border border-theme bg-theme-tertiary">' +
+            '<button type="button" class="att-file-open" onclick="openAttachmentFile(\'' + task.id + '\',\'' + att.id + '\')" title="' + name + '">' +
+                '<i class="fas ' + _attachmentFileIcon(att.mime) + ' text-lg"></i>' +
+                '<div class="att-file-body">' +
+                    '<div class="att-file-name">' + name + '</div>' +
+                    '<div class="att-file-size">' + size + '</div>' +
+                '</div>' +
+            '</button>' +
+            '<div class="att-file-actions">' +
+                '<button type="button" class="att-action-btn" onclick="copyAttachmentName(this,\'' + task.id + '\',\'' + att.id + '\')" title="复制文件名"><i class="fas fa-copy text-sm"></i></button>' +
+                deleteBtn +
+            '</div>' +
+        '</div>');
     });
     // 列表末尾的虚线「+」卡片（与倒计时界面「添加倒计时」卡片同一套交互语言）
     if (canUpload) {
@@ -378,7 +428,7 @@ async function uploadAttachmentFiles(taskId, files, options) {
     files.forEach(function (file) {
         if (!file) return;
         if (file.size > ATTACHMENT_MAX_BYTES) {
-            showToast('「' + file.name + '」超过 20MB，未上传', 'warning');
+            showToast(file.name + '（超过 20MB）', 'warning', null, { line1: '附件未上传' });
             return;
         }
         accepted.push(file);
@@ -421,20 +471,17 @@ async function uploadAttachmentFiles(taskId, files, options) {
         if (typeof renderView === 'function') renderView();
     }
     const failed = accepted.length - metas.length;
-    if (metas.length) {
-        const addedText = metas.length === 1
-            ? '「' + (metas[0].name || '') + '」'
-            : metas.length + ' 个附件';
-        showToast('已添加' + addedText + (failed ? '，' + failed + ' 个失败' : ''),
-            failed ? 'warning' : 'success');
-    } else {
+    // 成功静默：不再弹「已添加…」确认条；仅在有失败时播报失败数量（全部失败走上方 error 分支）
+    if (!metas.length) {
         const err = results.find(function (r) { return r.error; });
         showToast('附件上传失败：' + (err && err.error && err.error.message ? err.error.message : '未知错误'), 'error');
+    } else if (failed) {
+        showToast(failed + ' 个附件上传失败', 'warning');
     }
     notifyDone({ metas: metas, results: results, failed: failed, taskId: taskId });
 }
 
-function removeAttachment(taskId, attId) {
+function removeAttachment(taskId, attId, afterRemove) {
     const task = tasks.find(function (t) { return t.id === taskId; });
     if (!task || !Array.isArray(task.attachments)) return;
     if (_attachmentsReadOnly(task)) {
@@ -443,26 +490,142 @@ function removeAttachment(taskId, attId) {
     }
     const att = task.attachments.find(function (a) { return a.id === attId; });
     if (!att) return;
-    const doRemove = function () {
-        task.attachments = task.attachments.filter(function (a) { return a.id !== attId; });
-        if (typeof touchTask === 'function') touchTask(task);
-        saveData();
-        if (currentDetailTaskId === taskId) renderAttachmentsSection(task);
-        if (typeof renderView === 'function') renderView();
-        showToast('已移除附件「' + (att.name || '') + '」', 'success');
-    };
-    const message = '移除附件「' + (att.name || '文件') + '」？文件会从服务器删除。';
-    const run = function () {
-        // 先删磁盘再改元数据；磁盘失败（文件已不存在）也照常清理元数据
-        fetch(attachmentUrl(taskId, attId), { method: 'DELETE' })
-            .catch(function () { /* 忽略：本地元数据仍需清理 */ })
-            .finally(doRemove);
-    };
-    if (typeof showConfirmToast === 'function') {
-        showConfirmToast(message, run, null, { confirmLabel: '移除', cancelLabel: '取消' });
-    } else if (window.confirm(message)) {
-        run();
+    // 两击确认已在 requestRemoveAttachment 完成，这里不再弹确认卡
+    // 先删磁盘再改元数据；磁盘失败（文件已不存在）也照常清理元数据
+    fetch(attachmentUrl(taskId, attId), { method: 'DELETE' })
+        .catch(function () { /* 忽略：本地元数据仍需清理 */ })
+        .finally(function () {
+            task.attachments = task.attachments.filter(function (a) { return a.id !== attId; });
+            if (typeof touchTask === 'function') touchTask(task);
+            saveData();
+            if (currentDetailTaskId === taskId) renderAttachmentsSection(task);
+            if (typeof renderView === 'function') renderView();
+            // 预览浮层场景：附件已删，大图 404，关闭 lightbox
+            if (typeof afterRemove === 'function') afterRemove();
+            // 成功静默：列表即时反馈已足够，不再弹「已移除附件…」
+        });
+}
+
+// ---- 删除两击确认（模板管理页同款）：首击图标变红 + 3s 超时复原，二击执行 ----
+function _resetAttachmentDeleteConfirm() {
+    if (_attDeleteConfirmTimer) { clearTimeout(_attDeleteConfirmTimer); _attDeleteConfirmTimer = null; }
+    _attDeleteConfirmKey = null;
+}
+
+// fromPreview = true 表示删除钮在图片预览 lightbox 内：
+// 首击红色确认态需同步到浮层按钮（列表重渲染管不到浮层），删除成功后关闭浮层。
+function requestRemoveAttachment(taskId, attId, fromPreview) {
+    const key = taskId + '/' + attId;
+    if (_attDeleteConfirmKey !== key) {
+        _attDeleteConfirmKey = key;
+        if (_attDeleteConfirmTimer) clearTimeout(_attDeleteConfirmTimer);
+        _attDeleteConfirmTimer = setTimeout(function () {
+            _attDeleteConfirmTimer = null;
+            _attDeleteConfirmKey = null;
+            const t = tasks.find(function (x) { return x.id === taskId; });
+            if (t) renderAttachmentsSection(t);  // 仅复原红色态，列表本身不变
+            if (fromPreview) _attSyncLightboxDeleteConfirm(taskId, attId, false);
+        }, 3000);
+        const task = tasks.find(function (t) { return t.id === taskId; });
+        if (task) renderAttachmentsSection(task);
+        if (fromPreview) _attSyncLightboxDeleteConfirm(taskId, attId, true);
+        return;
     }
+    _resetAttachmentDeleteConfirm();
+    removeAttachment(taskId, attId, fromPreview ? closeAttachmentPreview : null);
+}
+
+// lightbox 内删除钮的两击确认态同步：首击红显 + 改 title，超时/复原时回退
+function _attSyncLightboxDeleteConfirm(taskId, attId, confirming) {
+    if (!_attLightboxEl) return;
+    const btn = _attLightboxEl.querySelector('.att-action-del');
+    if (!btn) return;
+    btn.classList.toggle('is-confirming', !!confirming);
+    btn.title = confirming ? '再点一次确认删除' : '删除';
+}
+
+// ---- 非图片附件：单击文件名打开 / 复制文件名 / 打开所在文件夹 ----
+// 浏览器可内联预览的类型（PDF、纯文本、Markdown、CSV、JSON）走新标签页打开
+// （服务端对这些类型放行 Content-Disposition: inline）；其余（Word/Excel/压缩包等）
+// 浏览器打不开，先请求服务端用系统默认程序打开落盘文件，失败再回退打开所在文件夹。
+const ATTACHMENT_BROWSER_PREVIEW_MIME = {
+    'application/pdf': true,
+    'text/plain': true,
+    'text/markdown': true,
+    'text/csv': true,
+    'application/json': true
+};
+
+function _attachmentBrowserPreviewable(mime) {
+    return !!ATTACHMENT_BROWSER_PREVIEW_MIME[(mime || '').toLowerCase()];
+}
+
+function openAttachmentFile(taskId, attId) {
+    const task = tasks.find(function (t) { return t.id === taskId; });
+    const att = task && (task.attachments || []).find(function (a) { return a.id === attId; });
+    if (!att) return;
+    if (_attachmentBrowserPreviewable(att.mime)) {
+        window.open(attachmentUrl(taskId, attId), '_blank');
+    } else {
+        openAttachmentWithSystem(taskId, attId);
+    }
+}
+
+// 用服务端所在机器的系统默认程序打开（Office 三件套 / WPS / 压缩包等）；
+// 类型不在白名单、旧版服务端无此端点或调用失败时，回退到打开所在文件夹。
+function openAttachmentWithSystem(taskId, attId) {
+    fetch('/api/attachments/' + encodeURIComponent(taskId) + '/' + encodeURIComponent(attId) + '/open', { method: 'POST' })
+        .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+        })
+        .catch(function () {
+            revealAttachment(taskId, attId);
+        });
+}
+
+// 复制文件名：成功后图标原地变 ✓（方案B），1.2s 后复原；失败弹 error toast。
+function copyAttachmentName(btn, taskId, attId) {
+    const task = tasks.find(function (t) { return t.id === taskId; });
+    const att = task && (task.attachments || []).find(function (a) { return a.id === attId; });
+    if (!att || !btn) return;
+    Promise.resolve(copyTextToClipboard(att.name || '')).then(function (ok) {
+        if (!ok) { showToast('复制文件名失败', 'error'); return; }
+        const original = btn.innerHTML;
+        btn.classList.add('att-copied');
+        btn.innerHTML = '<i class="fas fa-check text-sm"></i>';
+        btn.disabled = true;
+        setTimeout(function () {
+            if (!btn.isConnected) return;   // 期间网格被重渲染则无需复原
+            btn.innerHTML = original;
+            btn.classList.remove('att-copied');
+            btn.disabled = false;
+        }, 1200);
+    });
+}
+
+// 打开所在文件夹：服务在其所在机器上用资源管理器定位并选中该文件
+// （Windows explorer /select；macOS open -R；Linux xdg-open 目录）。
+// 仅当浏览器与服务同一台机器时对用户有意义。
+function revealAttachment(taskId, attId) {
+    fetch('/api/attachments/' + encodeURIComponent(taskId) + '/' + encodeURIComponent(attId) + '/reveal', { method: 'POST' })
+        .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+        })
+        .catch(function () {
+            showToast('打开所在文件夹失败（需本地服务支持）', 'error');
+        });
+}
+
+// 打开任务附件所在目录（附件区块头部文件夹图标入口）：
+// 服务端打开 attachments/<taskId>/，Windows 定位到任务文件夹本身
+function revealAttachmentFolder(taskId) {
+    fetch('/api/attachments/' + encodeURIComponent(taskId) + '/reveal', { method: 'POST' })
+        .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+        })
+        .catch(function () {
+            showToast('打开所在文件夹失败（需本地服务支持）', 'error');
+        });
 }
 
 // ==================== 整面板拖放上传 ====================
@@ -602,7 +765,7 @@ function handleAttachmentPaste(e) {
         const f = it.getAsFile();
         if (!f) return;
         if (f.size > ATTACHMENT_MAX_BYTES) {
-            showToast('粘贴的图片超过 20MB，未上传', 'warning');
+            showToast('粘贴的图片（超过 20MB）', 'warning', null, { line1: '附件未上传' });
             return;
         }
         const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
@@ -655,37 +818,71 @@ function handleAttachmentPaste(e) {
     });
 }
 
-// ---- 预览浮层 ----
+// ---- 预览浮层（图片 lightbox）----
+// 底部操作条：文件名区在上（完整名两行内换行，超长省略 + title）、
+// 按钮行在下，与非图片文件卡右侧按钮同款同功能（.att-action-btn 图标钮 + title 悬浮）：
+// 复制文件名 / 删除（两击变红确认）。关闭浮层 = 点遮罩或 Esc。
+// 「打开所在文件夹」不进浮层，统一走附件区块头部入口。
+function _attachmentPanelHtml(taskId, att, url) {
+    const name = escapeHtml(att.name || '文件');
+    const size = formatAttachmentSize(att.size);
+    const confirming = _attDeleteConfirmKey === taskId + '/' + att.id;
+    return '<div class="att-file-panel">' +
+        '<div class="att-file-panel-name" title="' + name + '">' + name +
+            ' <span class="att-file-panel-size">· ' + size + '</span></div>' +
+        '<div class="att-file-panel-actions">' +
+            '<button type="button" class="att-action-btn" onclick="copyAttachmentName(this,\'' + taskId + '\',\'' + att.id + '\')" title="复制文件名"><i class="fas fa-copy text-sm"></i></button>' +
+            '<button type="button" class="att-action-btn att-action-del' + (confirming ? ' is-confirming' : '') + '" ' +
+                'onclick="requestRemoveAttachment(\'' + taskId + '\',\'' + att.id + '\', true)" title="' + (confirming ? '再点一次确认删除' : '删除') + '"><i class="fas fa-trash text-sm"></i></button>' +
+        '</div>' +
+    '</div>';
+}
+
+// Esc 关闭监听：打开时挂 document 捕获阶段，关闭时摘除。
+// 捕获 + stopPropagation：浮层在最上层，Esc 不应再落到下层（命令面板/快捷键派发）。
+function _attBindEsc(closeFn) {
+    _attDetachEsc();
+    _attEscHandler = function (e) {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation();
+        e.preventDefault();
+        closeFn();
+    };
+    document.addEventListener('keydown', _attEscHandler, true);
+}
+
+function _attDetachEsc() {
+    if (_attEscHandler) {
+        document.removeEventListener('keydown', _attEscHandler, true);
+        _attEscHandler = null;
+    }
+}
+
 function openAttachmentPreview(taskId, attId) {
     const task = tasks.find(function (t) { return t.id === taskId; });
     const att = task && (task.attachments || []).find(function (a) { return a.id === attId; });
-    if (!att) return;
-    closeAttachmentPreview();
+    if (!att || !isInlineImage(att)) return;   // 仅图片走全屏 lightbox
     const url = attachmentUrl(taskId, attId);
+    closeAttachmentPreview();
+    // modal-overlay：自动纳入 isAnyOverlayOpen()，Esc/快捷键让位
     const overlay = document.createElement('div');
     overlay.id = 'attachment-lightbox';
-    // modal-overlay：自动纳入 isAnyOverlayOpen()，Esc/快捷键让位
     overlay.className = 'modal-overlay fixed inset-0 flex items-center justify-center';
     overlay.style.zIndex = '80';
     overlay.style.background = 'rgba(0,0,0,.72)';
-    const isImg = isInlineImage(att);
     overlay.innerHTML =
         '<div class="max-w-[92vw] max-h-[90vh] flex flex-col items-center gap-3" onclick="event.stopPropagation()">' +
-            (isImg
-                ? '<img src="' + url + '" alt="' + escapeHtml(att.name || '') + '" class="max-w-[92vw] max-h-[80vh] rounded-lg shadow-2xl object-contain">'
-                : '<div class="px-8 py-10 rounded-xl bg-theme-secondary text-theme-primary flex flex-col items-center gap-2"><i class="fas ' + _attachmentFileIcon(att.mime) + ' text-3xl"></i><span class="text-sm">' + escapeHtml(att.name || '') + '</span></div>') +
-            '<div class="flex items-center gap-3 text-xs text-white/85">' +
-                '<span class="truncate max-w-[60vw]">' + escapeHtml(att.name || '') + ' · ' + formatAttachmentSize(att.size) + '</span>' +
-                '<a href="' + url + '" download="' + escapeHtml(att.name || 'file') + '" class="px-2 py-1 rounded border border-white/40 hover:bg-white/15 transition">下载</a>' +
-                '<button type="button" onclick="closeAttachmentPreview()" class="px-2 py-1 rounded border border-white/40 hover:bg-white/15 transition">关闭</button>' +
-            '</div>' +
+            '<img src="' + url + '" alt="' + escapeHtml(att.name || '') + '" class="max-w-[92vw] max-h-[76vh] rounded-lg shadow-2xl object-contain">' +
+            '<div style="width:min(420px, 92vw);">' + _attachmentPanelHtml(taskId, att, url) + '</div>' +
         '</div>';
     overlay.addEventListener('click', closeAttachmentPreview);
     document.body.appendChild(overlay);
     _attLightboxEl = overlay;
+    _attBindEsc(closeAttachmentPreview);
 }
 
 function closeAttachmentPreview() {
+    _attDetachEsc();
     if (_attLightboxEl && _attLightboxEl.parentNode) _attLightboxEl.parentNode.removeChild(_attLightboxEl);
     _attLightboxEl = null;
 }

@@ -107,9 +107,6 @@ function renderRecurringGhostIcon(task, extraClasses) {
     return `<i class="${cls}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"></i>`;
 }
 
-// 「预览」常驻标签：中性灰，不引入新颜色语义（与 renderRecurringTaskBadge 的约定一致）
-const RECURRING_PREVIEW_BADGE = '<span class="flex-shrink-0 px-1 rounded border border-theme text-theme-muted" style="font-size:11px;line-height:1.3;">预览</span>';
-
 // 预览行左侧色条：几何完全沿用 .task-list-color-bar（4px / left:0 / top,bottom:-1px），
 // 只把实色填充换成竖向虚线渐变，保证粗细与位置和普通任务行一致。
 // 不能设 background-color（会把虚线空隙填实），也不能用 border-left: dashed（会改盒模型）。
@@ -125,7 +122,7 @@ function recurringDashedBarStyle(color, solid, gap) {
 function renderRecurringTaskBadge(task) {
     if (!task || !task.repeat || !task.repeat.type) return '';
     const label = getRecurringRuleLabel(task);
-    return `<i class="fa-solid fa-repeat text-[10px] text-theme-muted flex-shrink-0 ml-1.5" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"></i>`;
+    return `<i class="fa-solid fa-repeat text-theme-muted flex-shrink-0" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"></i>`;
 }
 
 // 收集每条重复链路的锚点（取该系列中最晚的真实未完成实例）
@@ -299,7 +296,6 @@ function renderRecurringGhostTaskListHtml(task, useShortTime) {
                 ${tvcShowDetails && typeof renderTaskDetailsBlock === 'function' ? `<div>${renderTaskDetailsBlock(task)}</div>` : ''}
             </div>
             <div class="flex items-center gap-2 flex-shrink-0 text-xs text-theme-primary whitespace-nowrap">
-                ${RECURRING_PREVIEW_BADGE}
                 ${typeof renderAttachmentBadge === 'function' ? renderAttachmentBadge(task) : ''}
                 ${typeof renderTagCapsules === 'function' ? renderTagCapsules(task, 'auto', 'right') : ''}
                 ${listName ? `<span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background-color: ${listColor}"></span><span class="hidden sm:inline">${escapeHtml(listName)}</span></span>` : ''}
@@ -332,7 +328,6 @@ function renderRecurringGhostScheduleHtml(task, timeDisplay, opts) {
             <span class="flex-shrink-0 w-1 h-4 rounded-full" style="${recurringDashedBarStyle(listColor, 3, 2)}"></span>
             <span class="flex-shrink-0 text-theme-muted">${renderRecurringGhostIcon(task)}</span>
             <span class="flex-1 min-w-0 truncate text-sm text-theme-primary" title="${escapeHtml(task.title || '新任务')}">${escapeHtml(task.title || '新任务')}</span>
-            ${RECURRING_PREVIEW_BADGE}
             ${timeDisplay ? `<span class="flex-shrink-0 text-xs text-theme-muted">${timeDisplay}</span>` : ''}
         </div>`;
     }
@@ -345,7 +340,6 @@ function renderRecurringGhostScheduleHtml(task, timeDisplay, opts) {
         </div>
         <div class="${quadColors.bg} rounded-r-lg p-2.5 flex-1 schedule-task-card border border-dashed border-theme" style="border-left: 4px dashed ${barColor}; border-top-left-radius: 0; border-bottom-left-radius: 0;">
             <div class="flex items-center gap-2 text-sm mb-1 text-theme-secondary flex-wrap">
-                ${RECURRING_PREVIEW_BADGE}
                 ${timeDisplay ? `<span>${timeDisplay}</span>` : ''}
                 ${listName ? `<span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background-color: ${listColor}"></span>${escapeHtml(listName)}</span>` : ''}
                 ${tagCapsules}

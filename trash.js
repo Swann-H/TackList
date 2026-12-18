@@ -169,6 +169,33 @@ function closeTrashView() {
     switchView(back);
 }
 
+// 工具栏「设置」按钮：打开设置面板并直接定位到「数据管理」分区内的「回收站保留时长」输入框。
+// 口径照搬 taskTemplates.js:openSettingsToTaskTemplates（打开 → 延时 320ms → 滚动 → 高亮导航项），
+// 差异：目标改为输入框本身（位于分区中部，滚到分区顶部还要再往下找），并 focus 便于直接改值。
+function openSettingsToTrashRetention() {
+    if (typeof openSettingsModal === 'function') openSettingsModal();
+    setTimeout(function () {
+        const target = document.getElementById('trash-retention-days');
+        const scrollEl = document.getElementById('settings-content-scroll');
+        if (target && scrollEl) {
+            const top = target.getBoundingClientRect().top
+                - scrollEl.getBoundingClientRect().top
+                + scrollEl.scrollTop;
+            // 预留 96px：让标签与副文案一同落在可视区上部，避免输入框贴着顶边
+            scrollEl.scrollTop = Math.max(0, top - 96);
+            target.focus({ preventScroll: true });
+        }
+        const nav = document.getElementById('settings-nav');
+        if (nav) {
+            nav.querySelectorAll('.settings-nav-item').forEach(function (n) {
+                n.classList.remove('settings-nav-active');
+            });
+            const item = nav.querySelector('[data-target="settings-section-data"]');
+            if (item) item.classList.add('settings-nav-active');
+        }
+    }, 320);
+}
+
 // 搜索框显示开关：隐藏时清空搜索词，避免残留过滤条件
 function toggleTrashSearch() {
     _trashSearchVisible = !_trashSearchVisible;
@@ -190,6 +217,22 @@ function _trashRelativeTime(iso) {
     const h = Math.floor(m / 60);
     if (h < 24) return h + ' 小时前';
     return Math.floor(h / 24) + ' 天前';
+}
+
+// 方案 C：仅当剩余保留天数 < 4（且 >0）时显示「剩 N 天」，其余情况不显示。
+// 口径与 cleanupTrashedTasks 完全一致：过期时刻 = deletedAt + trashRetentionDays 天；
+// 剩余毫秒 = 过期时刻 - now，向上取整成「还剩 N 个自然日」，保证显示的 N 与真正被清理的临界点对齐。
+// 永久保留（days<=0）、无效日期、剩余<=0 或 >=4 天一律返回 ''（不渲染）。
+function _trashRemainingLabel(task) {
+    const days = settings.trashRetentionDays;
+    if (!days || days <= 0 || !task || !task.deletedAt) return '';
+    const deleted = new Date(task.deletedAt).getTime();
+    if (!isFinite(deleted)) return '';
+    const remainMs = deleted + days * 86400000 - Date.now();
+    if (remainMs <= 0) return ''; // 已过保留期（等待下次清理），不再提示
+    const remainDays = Math.ceil(remainMs / 86400000);
+    if (remainDays >= 4) return ''; // 仅临期（1~3 天）显示
+    return '剩' + remainDays + '天';
 }
 
 function _getTrashedTasks() {
@@ -223,6 +266,7 @@ function _renderTrashList() {
         const listColor = (list && list.color) || '#9ca3af';
         const listName = (list && list.name) || '未知清单';
         const rel = _trashRelativeTime(task.deletedAt);
+        const remainLabel = _trashRemainingLabel(task); // 方案 C：仅剩 <3 天时显示「剩 N 天」
         const confirming = _trashPermConfirmId === task.id;
         const restoreConfirming = _trashRestoreConfirmId === task.id;
         const quadColors = (typeof getQuadrantColorClass === 'function') ? getQuadrantColorClass(task) : { bg: '' };
@@ -249,10 +293,11 @@ function _renderTrashList() {
             '</div>' +
             '<div class="flex items-center gap-2 flex-shrink-0 text-xs text-theme-primary whitespace-nowrap">' +
                 tagCapsules +
-                (progress > 0 ? '<span class="flex items-center gap-1"><i class="fas fa-flag text-accent-light"></i>' + progress + '%</span>' : '') +
+                ((typeof renderTaskProgressBadge === 'function') ? renderTaskProgressBadge(progress, { iconClass: 'text-accent-light' }) : '') +
                 (focusMinutes > 0 ? '<span class="flex items-center gap-1"><i class="fas fa-stopwatch text-red-400"></i>' + ((typeof formatFocusMinutes === 'function') ? formatFocusMinutes(focusMinutes) : focusMinutes + 'm') + '</span>' : '') +
                 (listName ? '<span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background-color: ' + listColor + '"></span><span class="hidden sm:inline">' + escapeHtml(listName) + '</span></span>' : '') +
                 (rel ? '<span class="flex items-center gap-1 text-theme-muted"><i class="fas fa-trash"></i>' + rel + '</span>' : '') +
+                (remainLabel ? '<span class="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 text-[11px] leading-none">' + remainLabel + '</span>' : '') +
             '</div>' +
             (timeDisplay ? '<span class="flex-shrink-0 text-xs ' + timeTextClass + ' whitespace-nowrap" style="min-width: 50px; text-align: right;"><i class="fas fa-clock mr-1"></i>' + timeDisplay + '</span>' : '') +
             // 右侧操作图标：还原 / 永久删除（两段式确认；悬浮仅图标变浅，确认态图标变绿/红、无闪烁动画）
@@ -284,6 +329,9 @@ function renderTrashView(container) {
 
     // 返回按钮（样式与「倒计时」右上角返回一致），悬浮实底填充+图标变白（与工具栏其他按钮一致）
     const backBtn = '<button onclick="closeTrashView()" class="w-10 h-10 rounded-full border-2 border-slate-400 text-slate-500 flex items-center justify-center hover:bg-slate-400 hover:text-white active:bg-slate-500 active:scale-95 transition" title="返回"><i class="fas fa-arrow-left"></i></button>';
+    // 设置按钮：与「返回」同属导航类中性操作，沿用同款 slate 描边圆钮（区别于搜索青/还原绿/清空红），
+    // 图标用项目设置事实标准 fa-cog；点击直达设置面板「回收站保留时长」。
+    const settingsBtn = '<button onclick="openSettingsToTrashRetention()" class="w-10 h-10 rounded-full border-2 border-slate-400 text-slate-500 flex items-center justify-center hover:bg-slate-400 hover:text-white active:bg-slate-500 active:scale-95 transition" title="回收站保留时长设置"><i class="fas fa-cog"></i></button>';
     // 搜索开关按钮：单击显示/隐藏搜索框（悬浮沿用按下态样式：实底填充+图标变白）
     const searchBtn = '<button onclick="toggleTrashSearch()" class="w-10 h-10 rounded-full flex items-center justify-center transition ' +
         (_trashSearchVisible
@@ -311,7 +359,7 @@ function renderTrashView(container) {
     // 标题字号/位置与「倒计时」视图统一（桌面 text-2xl / 移动端 text-lg，左上；计数随标题）
     const titleHtml = '<h1 class="' + (isMobile ? 'text-lg font-bold' : 'text-2xl font-bold') + ' text-theme-primary whitespace-nowrap">回收站</h1>' +
         (count > 0 ? '<span class="text-xs font-normal text-theme-muted whitespace-nowrap self-end mb-1 leading-none">' + count + '</span>' : '');
-    const toolbarBtns = '<div class="flex items-center gap-3 flex-shrink-0">' + searchBtn + restoreAllBtn + emptyBtn + backBtn + '</div>';
+    const toolbarBtns = '<div class="flex items-center gap-3 flex-shrink-0">' + searchBtn + restoreAllBtn + emptyBtn + settingsBtn + backBtn + '</div>';
     const header = isMobile
         ? '<div class="flex items-center justify-between px-4 py-3 border-b border-theme/30 flex-shrink-0 gap-3">' +
               '<div class="flex items-center gap-2 min-w-0">' + titleHtml + '</div>' + toolbarBtns + '</div>'
@@ -349,7 +397,7 @@ function restoreTrashTask(taskId) {
     renderLists();
     if (typeof renderTags === 'function') renderTags();
     if (currentView === 'trash') renderView();
-    showToast('已还原「' + (task.title || '任务') + '」', 'success');
+    showToast(task.title || '任务', 'success', null, { line1: '已还原' });
 }
 
 // 单条还原：两段式确认（与「永久删除」同款 3 秒确认模式，二者互斥）
@@ -399,7 +447,7 @@ function permanentlyDeleteTrashTask(taskId) {
     if (typeof cascadeDeleteAttachments === 'function') cascadeDeleteAttachments(taskId);
     saveData();
     if (currentView === 'trash') renderView(); else renderLists();
-    showToast('已永久删除「' + title + '」', 'success');
+    showToast(title, 'success', null, { line1: '已永久删除' });
 }
 
 function restoreAllTrashTasks() {
@@ -417,7 +465,7 @@ function restoreAllTrashTasks() {
     renderLists();
     if (typeof renderTags === 'function') renderTags();
     if (currentView === 'trash') renderView();
-    showToast('已还原 ' + trashed.length + ' 个任务', 'success');
+    showToast(trashed.length + ' 个任务', 'success', null, { line1: '已还原' });
 }
 
 // 还原全部：两段式确认（工具栏按钮），3 秒未确认自动复位
@@ -465,7 +513,7 @@ function emptyTrash() {
     renderLists();
     if (typeof renderTags === 'function') renderTags();
     if (currentView === 'trash') renderView();
-    showToast('已清空回收站（' + n + ' 条）', 'success');
+    showToast(n + ' 条', 'success', null, { line1: '已清空回收站' });
 }
 
 // ==================== FR-02-4 自动清理 ====================
@@ -477,15 +525,21 @@ function cleanupTrashedTasks() {
     const cutoff = Date.now() - days * 86400000;
     let removed = 0;
     const kept = [];
+    const expired = []; // 被自动清理的任务：需级联清理附件目录，与手动永久删除/清空口径一致
     for (let i = 0; i < tasks.length; i++) {
         const t = tasks[i];
         if (t.deletedAt) {
             const ts = new Date(t.deletedAt).getTime();
-            if (isFinite(ts) && ts < cutoff) { removed++; continue; }
+            if (isFinite(ts) && ts < cutoff) { removed++; expired.push(t); continue; }
         }
         kept.push(t);
     }
     if (removed > 0) {
+        // FR-06（C6-3）：自动过期清理此前只从 tasks 数组移除、未清 attachments/<taskId>/，
+        // 导致磁盘残留。与 permanentlyDeleteTrashTask / emptyTrash 一致，统一级联清理。
+        if (typeof cascadeDeleteAttachments === 'function') {
+            expired.forEach(function (t) { cascadeDeleteAttachments(t.id); });
+        }
         tasks = kept;
         saveData();
         renderLists();

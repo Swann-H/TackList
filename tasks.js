@@ -558,7 +558,8 @@ function openAddTaskModal(presetDate = null) {
         peopleIds: [],
         waitingForIds: [],
         subtasks: [createSubtask('', 0)],
-        progress: 0
+        progress: 0,
+        progressSource: 'manual'
     };
     
     tasks.push(newTask);
@@ -1215,7 +1216,8 @@ function openTaskDetailPanel(taskId, readOnly = false, fromClick = false) {
     // 初始化任务进度显示
     updateProgressDisplay();
 
-    // 已完成任务显示创建/完成时间
+    // 已完成任务显示创建/完成时间（切换任务时复位完成时间编辑态）
+    _detailCompletedAtEditing = false;
     updateDetailTimestamps(task);
     
     // 初始化任务模式
@@ -1381,6 +1383,113 @@ function applyDetailReadOnly(readOnly) {
     }
 }
 
+// ==================== 完成时间手动编辑 ====================
+// 口径：仅修正记录本身（task.completedAt），不改 modifiedAt（与完成勾选同口径）；
+//       「按完成时间」重复模式不回溯平移已生成的下一周期实例。
+// 关键联动：重复任务派生实例的 derivedFrom.completedAt 绑定本次完成时间（取消完成时靠它精确回滚），
+//       改时间时必须同步改写，否则取消勾选会删不掉旧派生实例，再次完成时重复生成下一周期。
+let _detailCompletedAtEditing = false;
+
+function _formatCompletedAtParts(iso) {
+    const d = new Date(iso);
+    const pad = (n) => n.toString().padStart(2, '0');
+    return {
+        date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+        time: `${pad(d.getHours())}:${pad(d.getMinutes())}`
+    };
+}
+
+// 完成时间日期快捷项（仅过去/今天，与任务时间快捷项的「今天起」相反）
+function _buildCompletedAtDateQuickItems(addItem, now) {
+    addItem('今天', now);
+    const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+    addItem('昨天', yesterday);
+    const twoDaysAgo = new Date(now); twoDaysAgo.setDate(now.getDate() - 2);
+    addItem('前天', twoDaysAgo);
+    const weekAgo = new Date(now); weekAgo.setDate(now.getDate() - 7);
+    addItem('一周前', weekAgo);
+}
+
+// openTimePicker 选中后的回调：无需额外动作，避免落到默认的 onDetailAllDayChange
+function _onCompletedAtTimePicked() {}
+
+// 注：本组入口会立即重渲 #detail-timestamps-display，被点击节点随即脱离文档，
+// 文档级「点击面板外收起详情」判定里的 e.target.closest('#task-detail-panel') 会失配而误收起面板，
+// 故入口统一 event.stopPropagation()（与项目内其它重渲入口同口径）。
+function openDetailCompletedAtEditor(event) {
+    if (event && event.stopPropagation) event.stopPropagation();
+    const task = tasks.find(t => t.id === currentDetailTaskId);
+    if (!task || !task.completed || !task.completedAt) return;
+    _detailCompletedAtEditing = true;
+    updateDetailTimestamps(task);
+}
+
+function cancelDetailCompletedAtEditor(event) {
+    if (event && event.stopPropagation) event.stopPropagation();
+    _detailCompletedAtEditing = false;
+    closeAllTimePickers();
+    const task = tasks.find(t => t.id === currentDetailTaskId);
+    if (task) updateDetailTimestamps(task);
+}
+
+function confirmDetailCompletedAt(event) {
+    if (event && event.stopPropagation) event.stopPropagation();
+    const dateEl = document.getElementById('detail-completed-date');
+    const timeEl = document.getElementById('detail-completed-time');
+    if (!dateEl || !timeEl || !dateEl.value) return;
+    const dParts = dateEl.value.split('-').map(Number);
+    const tParts = (timeEl.value || '00:00').split(':').map(Number);
+    const picked = new Date(dParts[0], (dParts[1] || 1) - 1, dParts[2] || 1, tParts[0] || 0, tParts[1] || 0, 0, 0);
+    if (isNaN(picked.getTime())) return;
+    closeAllTimePickers();
+    updateTaskCompletedAt(currentDetailTaskId, picked.toISOString());
+}
+
+function updateTaskCompletedAt(taskId, iso) {
+    const task = tasks.find(t => t.id === taskId);
+    if (!task || !task.completed || !iso) return;
+    let nextDate = new Date(iso);
+    if (isNaN(nextDate.getTime())) return;
+    // 完成时间不允许晚于当前时刻
+    const now = new Date();
+    if (nextDate.getTime() > now.getTime()) nextDate = now;
+    const nextIso = nextDate.toISOString();
+    const prevIso = task.completedAt || null;
+
+    _detailCompletedAtEditing = false;
+    if (nextIso === prevIso) {
+        if (currentDetailTaskId === task.id) updateDetailTimestamps(task);
+        return;
+    }
+
+    const linkedDerived = [];
+    tasks.forEach(t => {
+        if (t !== task && t.derivedFrom && t.derivedFrom.taskId === task.id && t.derivedFrom.completedAt === prevIso) {
+            linkedDerived.push({ task: t, prev: t.derivedFrom.completedAt });
+            t.derivedFrom.completedAt = nextIso;
+        }
+    });
+    task.completedAt = nextIso;
+
+    if (linkedDerived.length > 0) saveData();
+    else saveTaskPatch(task.id);
+
+    if (typeof pushUndoEntry === 'function') {
+        pushUndoEntry({
+            label: '已修改完成时间',
+            kind: 'editTime',
+            undo: function () {
+                task.completedAt = prevIso;
+                linkedDerived.forEach(item => { item.task.derivedFrom.completedAt = item.prev; });
+                if (currentDetailTaskId === task.id) updateDetailTimestamps(task);
+            }
+        });
+    }
+
+    if (currentDetailTaskId === task.id) updateDetailTimestamps(task);
+    renderView();
+}
+
 // 更新任务的创建/完成时间显示（口径 2026-10-18：仅已完成任务展示创建/完成时间；
 // 修改时间不展示——modifiedAt 字段保留，仅供「最近修改」排序使用）
 function updateDetailTimestamps(task) {
@@ -1389,6 +1498,7 @@ function updateDetailTimestamps(task) {
 
     // 未完成任务不展示任何时间信息
     if (!task.completed) {
+        _detailCompletedAtEditing = false;
         container.classList.add('hidden');
         container.innerHTML = '';
         return;
@@ -1406,7 +1516,29 @@ function updateDetailTimestamps(task) {
         html += `<div class="flex items-center gap-1"><i class="fas fa-plus-circle"></i><span>创建：${formatTs(task.createdAt)}</span></div>`;
     }
     if (task.completedAt) {
-        html += `<div class="flex items-center gap-1"><i class="fas fa-check-circle"></i><span>完成：${formatTs(task.completedAt)}</span></div>`;
+        if (_detailCompletedAtEditing) {
+            const parts = _formatCompletedAtParts(task.completedAt);
+            const todayStr = _formatCompletedAtParts(new Date().toISOString()).date;
+            html += `<div id="detail-completed-at-editor" class="flex items-center gap-2 pt-1" style="pointer-events:auto;">
+                <div class="relative flex-1 min-w-0">
+                    <input type="date" id="detail-completed-date" value="${parts.date}" max="${todayStr}" class="w-full px-2 py-1 text-sm border border-theme rounded-lg bg-theme-secondary text-theme-primary cursor-pointer" onclick="_openDateQuickPicker(this, 'detail-completed-date-picker', _buildCompletedAtDateQuickItems)">
+                    <div id="detail-completed-date-picker" class="hidden absolute left-0 mt-1 min-w-[170px] bg-theme-tertiary rounded-lg border border-theme z-20 shadow-lg max-h-48 overflow-y-auto"></div>
+                </div>
+                <div class="relative flex-1 min-w-0">
+                    <input type="time" id="detail-completed-time" value="${parts.time}" class="w-full px-2 py-1 text-sm border border-theme rounded-lg bg-theme-secondary text-theme-primary cursor-pointer" onclick="openTimePicker(this, 'detail-completed-time-picker', _onCompletedAtTimePicked)">
+                    <div id="detail-completed-time-picker" class="hidden absolute left-0 mt-1 min-w-[110px] bg-theme-tertiary rounded-lg border border-theme z-20 shadow-lg max-h-48 overflow-y-auto"></div>
+                </div>
+                <button type="button" onclick="confirmDetailCompletedAt(event)" class="flex items-center justify-center w-8 h-8 flex-shrink-0 text-green-500 hover:text-green-600 transition" title="保存"><i class="fas fa-check text-sm"></i></button>
+                <button type="button" onclick="cancelDetailCompletedAtEditor(event)" class="flex items-center justify-center w-8 h-8 flex-shrink-0 text-theme-muted hover:text-theme-primary transition" title="取消"><i class="fas fa-times text-sm"></i></button>
+            </div>`;
+        } else {
+            const editable = !(typeof detailReadOnly !== 'undefined' && detailReadOnly) && !task.extSourceId;
+            if (editable) {
+                html += `<div class="flex items-center gap-1 cursor-pointer group" onclick="openDetailCompletedAtEditor(event)" title="点击修改完成时间" style="pointer-events:auto;"><i class="fas fa-check-circle"></i><span>完成：${formatTs(task.completedAt)}</span><i class="fas fa-pen text-xs ml-1 text-theme-muted opacity-0 group-hover:opacity-100 transition"></i></div>`;
+            } else {
+                html += `<div class="flex items-center gap-1"><i class="fas fa-check-circle"></i><span>完成：${formatTs(task.completedAt)}</span></div>`;
+            }
+        }
     }
     if (html) {
         container.innerHTML = html;
@@ -1652,6 +1784,8 @@ function toggleTaskMode(event) {
     // 立即写入 task.mode，确保面板打开期间的中间保存（saveData）携带正确的 mode，
     // 避免版本冲突合并时被服务器旧 mode 覆盖
     task.mode = currentTaskMode;
+    // 离开文本模式后派生来源失效；子任务模式进度由子任务自身驱动
+    if (task.mode === 'subtasks') task.progressSource = 'manual';
     touchTask(task); // 模式切换视为内容变更（问题 1）
     // 模式切换后详情文本元素变化（notes <-> description+subtasks），重算毛玻璃带纵向范围
     if (typeof refreshDetailNotesEditor === 'function') refreshDetailNotesEditor();
@@ -3036,6 +3170,48 @@ function updateTaskProgressFromSubtasks(task) {
     }
 }
 
+// ==================== 文本模式 Markdown 待办派生进度 ====================
+// 口径（仅文本模式）：
+//   · 勾选/取消待办，或来源为 'todo' 时编辑待办 → 按待办完成比例重算 task.progress；
+//   · 拖拽进度条 → 来源转 'manual'，保留用户拖拽值（最后一次操作为准）；
+//   · 待办被删光 → 保留最后进度值，来源转 'manual'；
+//   · 绝不修改 task.completed / completedAt：文本模式仍需用户手动勾选父任务完成。
+function _textModeMarkdownOn() {
+    return (typeof _mdIsMarkdownOn === 'function') ? _mdIsMarkdownOn() : false;
+}
+
+// 返回进度或来源是否发生变化
+function syncTextModeTodoProgress(task, notesSource) {
+    if (!task || (task.mode || 'text') !== 'text') return false;
+    if (!_textModeMarkdownOn() || typeof mdCountTaskList !== 'function') return false;
+    const stats = mdCountTaskList(notesSource != null ? notesSource : (task.notes || ''));
+    if (stats.total <= 0) {
+        // 没有待办可派生：保留最后进度值，冻结为手动来源
+        if (task.progressSource === 'todo') {
+            task.progressSource = 'manual';
+            return true;
+        }
+        return false;
+    }
+    const nextProgress = Math.round((stats.done / stats.total) * 100);
+    const changed = (task.progress !== nextProgress) || (task.progressSource !== 'todo');
+    task.progress = nextProgress;
+    task.progressSource = 'todo';
+    return changed;
+}
+
+// Markdown 待办勾选回调（来自 markdown.js 的 notes 编辑器目标）：
+// 立即重算并刷新面板进度条；落盘与主视图刷新沿用既有防抖自动保存链路。
+function onTextModeTodoToggled(nextSource) {
+    if (!currentDetailTaskId) return;
+    const taskIndex = tasks.findIndex(t => t.id === currentDetailTaskId);
+    if (taskIndex === -1) return;
+    const task = tasks[taskIndex];
+    if ((task.mode || 'text') !== 'text') return;
+    if (!syncTextModeTodoProgress(task, nextSource)) return;
+    updateProgressDisplay();
+}
+
 // Progress bar drag support
 let _progressDragging = false;
 
@@ -3081,10 +3257,20 @@ function updateProgressFromEvent(event) {
     if (taskIndex !== -1) {
         const task = tasks[taskIndex];
         task.progress = percentage;
+        // 文本模式：拖拽即视为最后一次操作为手动，后续文本保存不再用待办覆盖
+        if ((task.mode || 'text') === 'text') task.progressSource = 'manual';
         // Update display only (no save during drag)
         document.getElementById('progress-bar').style.width = `${percentage}%`;
         document.getElementById('progress-text').textContent = `${percentage}%`;
+        updateDetailProgressRing(percentage);
     }
+}
+
+// 详情面板顶部进度圆环（与各视图进度徽标同款 SVG，拖动进度条时实时刷新）
+function updateDetailProgressRing(progress) {
+    const ringEl = document.getElementById('detail-progress-ring');
+    if (!ringEl) return;
+    ringEl.innerHTML = renderTaskProgressRing(progress, { size: 16 });
 }
 
 function updateProgressDisplay() {
@@ -3097,6 +3283,7 @@ function updateProgressDisplay() {
     const progress = task.progress || 0;
     document.getElementById('progress-bar').style.width = `${progress}%`;
     document.getElementById('progress-text').textContent = `${progress}%`;
+    updateDetailProgressRing(progress);
     
     const focusMinutes = getTaskFocusMinutes(currentDetailTaskId);
     const focusEl = document.getElementById('detail-focus-duration');
@@ -3213,6 +3400,8 @@ function toggleTaskDetailComplete() {
     const { structuralChange } = applyTaskCompletionToggle(task, detailSource);
 
     updateDetailCompleteButton(task.completed);
+    // 面板内勾选完成/取消完成时同步刷新创建/完成时间行（含完成时间手动编辑入口）
+    updateDetailTimestamps(task);
     // 书写态：完成圈勾选弹一下（纯 scale，合成层，updateDetailCompleteButton 不会重建按钮）
     if (_wmFxOn()) _wmFxPlay(document.getElementById('detail-task-complete-btn'), 'wm-pop', 0.2);
     // 完成状态变更后：若已完成则隐藏跳过按钮，撤销快照也一并失效
@@ -3562,7 +3751,22 @@ function applyDetailInputsToTask(task, options = {}) {
     const _setIf = (cond, apply) => { if (cond) { apply(); if (_cf) _cf.changed = true; } };
     if (!_isExtTask) {
         if (newTitle !== undefined) _setIf((task.title || '') !== newTitle, () => { task.title = newTitle; });
-        if (notes !== undefined) _setIf((task.notes || '') !== notes, () => { task.notes = notes; });
+        if (notes !== undefined) {
+            const _notesChanged = (task.notes || '') !== notes;
+            // 文本模式：待办统计发生变化时，仅当来源仍为 'todo' 才重算；
+            // 来源为 'manual'（用户最后一次操作为拖拽）时保留手动进度，不被文本编辑覆盖。
+            if (_notesChanged && mode === 'text' && _textModeMarkdownOn()
+                && typeof mdCountTaskList === 'function') {
+                const _oldStats = mdCountTaskList(task.notes || '');
+                const _newStats = mdCountTaskList(notes);
+                if (_oldStats.total !== _newStats.total || _oldStats.done !== _newStats.done) {
+                    if (task.progressSource === 'todo' && syncTextModeTodoProgress(task, notes)) {
+                        if (_cf) _cf.changed = true;
+                    }
+                }
+            }
+            _setIf(_notesChanged, () => { task.notes = notes; });
+        }
         _setIf(JSON.stringify(task.repeat || null) !== JSON.stringify(repeat || null), () => { task.repeat = repeat; });
 
         // 时间按面板显示的「日期 + 时:分」比较，而非 ISO 瞬时值：历史全天任务可能存成
@@ -3919,7 +4123,18 @@ function syncDetailPanelInputsToTask(task) {
     }
     task.mode = currentTaskMode;
     if (currentTaskMode === 'text') {
-        task.notes = document.getElementById('detail-task-notes').value;
+        const notesValue = document.getElementById('detail-task-notes').value;
+        // 与 applyDetailInputsToTask 同口径：待办统计变化且来源为 'todo' 时重算进度
+        if ((task.mode || 'text') === 'text' && _textModeMarkdownOn()
+            && typeof mdCountTaskList === 'function' && notesValue !== (task.notes || '')) {
+            const oldStats = mdCountTaskList(task.notes || '');
+            const newStats = mdCountTaskList(notesValue);
+            if ((oldStats.total !== newStats.total || oldStats.done !== newStats.done)
+                && task.progressSource === 'todo') {
+                syncTextModeTodoProgress(task, notesValue);
+            }
+        }
+        task.notes = notesValue;
     } else {
         // 子任务模式：同步描述框内容，避免 openTaskDetailPanel 重渲染时被旧值覆盖
         task.description = document.getElementById('detail-task-description').value;
@@ -4951,7 +5166,7 @@ function setupDetailPickerCloseHandler() {
         const clickedReminderBtn = e.target.closest('button[onclick*="toggleDetailReminderPicker"]');
         const clickedRepeatBtn = e.target.closest('button[onclick*="toggleDetailRepeatPicker"]');
         const clickedTimeInput = e.target.closest('input[onclick*="openTimePicker"]');
-        const clickedDateInput = e.target.closest('input[onclick*="openDatePicker"]');
+        const clickedDateInput = e.target.closest('input[onclick*="openDatePicker"], input[onclick*="_openDateQuickPicker"]');
 
         if (clickedInsidePicker) return;
 
@@ -5352,7 +5567,8 @@ function syncPendingDetailEditsForRepeat(task) {
     const completionState = {
         completed: task.completed,
         completedAt: task.completedAt,
-        progress: task.progress
+        progress: task.progress,
+        progressSource: task.progressSource
     };
 
     // Markdown 书写态：先把正在编辑的块提交到隐藏 textarea，再由 applyDetailInputsToTask 读取
@@ -5369,6 +5585,8 @@ function syncPendingDetailEditsForRepeat(task) {
     task.completed = completionState.completed;
     task.completedAt = completionState.completedAt;
     task.progress = completionState.progress;
+    if (completionState.progressSource === undefined) delete task.progressSource;
+    else task.progressSource = completionState.progressSource;
 
     // 同步后 DOM 与 task 已一致，取消在途防抖，避免完成后的延迟回调再触发一次整板重渲染
     if (_writeModeSaveTimer) {
@@ -5448,6 +5666,12 @@ function createNextRepeatTask(task) {
         });
     }
     newTask.progress = 0;
+    newTask.progressSource = 'manual';
+    // 文本模式：下一周期 Markdown 待办勾选状态重置为未勾选（与子任务 completed 重置同口径）
+    if ((newTask.mode || 'text') === 'text' && typeof mdResetTaskListStates === 'function') {
+        const resetNotes = mdResetTaskListStates(newTask.notes || '');
+        if (resetNotes !== (newTask.notes || '')) newTask.notes = resetNotes;
+    }
 
     return newTask;
 }
@@ -5656,7 +5880,7 @@ function skipDetailRepeatCycle() {
     const targetDisplay = isAllDay
         ? formatDate(newStartTimeDate) + ' (全天)'
         : formatDateTime(newStartTimeDate);
-    showToast(`已跳过此周期，时间调整至 ${targetDisplay}`, 'success');
+    showToast('时间调整至 ' + targetDisplay, 'success', null, { line1: '已跳过此周期' });
 }
 
 /**
@@ -5726,7 +5950,12 @@ function undoDetailSkipRepeatCycle() {
  */
 function applyTaskCompletionToggle(task, sourceEl) {
     const wasCompleted = task.completed;
-    const preState = { completed: task.completed, completedAt: task.completedAt, progress: task.progress };
+    const preState = {
+        completed: task.completed,
+        completedAt: task.completedAt,
+        progress: task.progress,
+        progressSource: task.progressSource
+    };
     task.completed = !task.completed;
     task.completedAt = task.completed ? new Date().toISOString() : null;
 
@@ -5766,6 +5995,8 @@ function applyTaskCompletionToggle(task, sourceEl) {
             task.completed = preState.completed;
             task.completedAt = preState.completedAt;
             task.progress = preState.progress;
+            if (preState.progressSource === undefined) delete task.progressSource;
+            else task.progressSource = preState.progressSource;
             if (derivedId) {
                 const di = tasks.findIndex(function (t) { return t.id === derivedId; });
                 if (di !== -1) tasks.splice(di, 1);
@@ -5979,7 +6210,7 @@ function postponeOverdueTasks() {
     saveData();
     renderView();
     updatePostponeButton();
-    showToast(`已将 ${overdueTasks.length} 个过期任务顺延至今天`, 'success');
+    showToast(overdueTasks.length + ' 个任务已调整至今天', 'success', null, { line1: '已顺延过期任务' });
 }
 
 function updatePostponeButton() {

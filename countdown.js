@@ -1394,7 +1394,7 @@ function deleteCountdown(id) {
     renderSidebarCountdown();
     if (relatedPeople.length) {
         const names = relatedPeople.map(p => p.name || '未命名').join('、');
-        showToast('已删除倒计时，已解除 ' + names + ' 的生日关联', 'success');
+        showToast('已解除 ' + names + ' 的生日关联', 'success', null, { line1: '已删除倒计时' });
     } else {
         showToast('已删除倒计时', 'success');
     }

@@ -1161,7 +1161,8 @@ function handleWeekGridClick(event, dateStr) {
         peopleIds: [],
         waitingForIds: [],
         subtasks: [{ id: generateId(), text: '', completed: false, originalOrder: 0, startTime: null, reminders: [] }],
-        progress: 0
+        progress: 0,
+        progressSource: 'manual'
     };
     
     tasks.push(newTask);
@@ -1523,7 +1524,7 @@ function openMonthDayPopover(dateStr) {
                         ${list ? `<span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background-color: ${list.color}"></span>${list.name}</span>` : ''}
                         ${renderTagCapsules(task, 2, 'right')}
                         ${focusMinutes > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-stopwatch text-red-500"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
-                        ${task.progress && task.progress > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-flag text-accent"></i>${task.progress}%</span>` : ''}
+                        ${renderTaskProgressBadge(task.progress, { iconClass: 'text-accent' })}
                     </div>
                     <div class="font-medium ${task.completed ? 'text-theme-secondary' : 'text-theme-primary'} flex items-center">
                         ${_extTaskIconHtml(task)}${escapeHtml(task.title || '新任务')}

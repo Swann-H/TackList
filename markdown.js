@@ -36,6 +36,23 @@ function mdSanitizeUrl(raw) {
     return null;
 }
 
+// 链接 href 归一化（仅用于 Markdown 链接，图片仍走 mdSanitizeUrl 原样相对路径）：
+//   · http(s)、站内绝对路径（/...）、相对路径（./ ../）、页内锚点（#...）：原样保留；
+//   · 无协议但形如域名（含点，如 www.example.com / example.com/path）：自动补 https://，
+//     避免浏览器按相对地址拼上当前站点 origin（例如 http://127.0.0.1/...）；
+//   · 裸词（如超链接模板占位符「链接」）：不视为可点击链接，返回 null（渲染为纯文本标签）。
+function mdNormalizeLinkHref(raw) {
+    const url = String(raw == null ? '' : raw).trim();
+    if (!url) return null;
+    if (/^https?:\/\//i.test(url)) return url;
+    if (/^\/(?!\/)/.test(url)) return url;
+    if (/^\.{1,2}\//.test(url)) return url;
+    if (/^#/.test(url)) return url;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url) || /^\/\//.test(url)) return null;
+    if (/^[^\s\/?#]+\.[^\s\/?#]+/.test(url)) return 'https://' + url;
+    return null;
+}
+
 function mdNormalizeSource(src) {
     return String(src == null ? '' : src).replace(/\r\n?/g, '\n');
 }
@@ -66,12 +83,32 @@ function _mdCanCloseEmphasis(full, pos) {
         && pos > 0
         && !/\s/.test(full[pos - 1]);
 }
+// 双字符定界符（++ / ==）的 flank 判定：需跳过定界符本身看内侧/外侧字符
+function _mdCanOpenDoubleDelim(full, pos) {
+    return _mdCanOpenEmphasis(full, pos) && !/\s/.test(full.charAt(pos + 2) || ' ');
+}
+function _mdCanCloseDoubleDelim(full, pos) {
+    return _mdCanCloseEmphasis(full, pos) && _mdEmphasisBoundary(full[pos + 2]);
+}
 
 function mdInlineEmphasis(str) {
     let s = String(str == null ? '' : str);
     s = s.replace(/\*\*([^\n]+?)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/__([^\n]+?)__/g, '<strong>$1</strong>');
     s = s.replace(/~~([^\n]+?)~~/g, '<del>$1</del>');
+    // ++下划线++ / ==高亮==：复用 flank 判定，避免 C++ / a == b 等被误判
+    s = s.replace(/(^|[^+])\+\+([^\n]+?)\+\+(?!\+)/g, function (all, before, content, offset, full) {
+        const openPos = offset + before.length;
+        const closePos = offset + all.length - 2;
+        if (!_mdCanOpenDoubleDelim(full, openPos) || !_mdCanCloseDoubleDelim(full, closePos)) return all;
+        return before + '<u>' + content + '</u>';
+    });
+    s = s.replace(/(^|[^=])==([^\n]+?)==(?!\=)/g, function (all, before, content, offset, full) {
+        const openPos = offset + before.length;
+        const closePos = offset + all.length - 2;
+        if (!_mdCanOpenDoubleDelim(full, openPos) || !_mdCanCloseDoubleDelim(full, closePos)) return all;
+        return before + '<mark class="md-mark">' + content + '</mark>';
+    });
     // 单 * 斜体：开口星号左侧、闭口星号右侧都必须满足 flank 条件，否则原样保留
     s = s.replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, function (all, before, content, offset, full) {
         const openPos = offset + before.length;
@@ -114,7 +151,12 @@ function mdInline(text, opts) {
     s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)/g, function (all, label, url, title) {
         const safe = mdSanitizeUrl(url);
         if (!safe) return all;
-        return tok('<a class="md-link" href="' + mdEscapeHtml(safe) + '" target="_blank" rel="noopener noreferrer"'
+        const href = mdNormalizeLinkHref(safe);
+        if (!href) {
+            // 无协议裸词（如模板占位符「链接」）：渲染为不可点击的纯文本标签
+            return tok(mdInlineEmphasis(mdEscapeHtml(label)));
+        }
+        return tok('<a class="md-link" href="' + mdEscapeHtml(href) + '" target="_blank" rel="noopener noreferrer"'
             + (title ? ' title="' + mdEscapeHtml(title) + '"' : '') + '>'
             + mdInlineEmphasis(mdEscapeHtml(label)) + '</a>');
     });
@@ -384,6 +426,18 @@ function mdInlineEmphasisToPlain(str) {
     s = s.replace(/\*\*([^\n]+?)\*\*/g, '$1');
     s = s.replace(/__([^\n]+?)__/g, '$1');
     s = s.replace(/~~([^\n]+?)~~/g, '$1');
+    s = s.replace(/(^|[^+])\+\+([^\n]+?)\+\+(?!\+)/g, function (all, before, content, offset, full) {
+        const openPos = offset + before.length;
+        const closePos = offset + all.length - 2;
+        if (!_mdCanOpenDoubleDelim(full, openPos) || !_mdCanCloseDoubleDelim(full, closePos)) return all;
+        return before + content;
+    });
+    s = s.replace(/(^|[^=])==([^\n]+?)==(?!\=)/g, function (all, before, content, offset, full) {
+        const openPos = offset + before.length;
+        const closePos = offset + all.length - 2;
+        if (!_mdCanOpenDoubleDelim(full, openPos) || !_mdCanCloseDoubleDelim(full, closePos)) return all;
+        return before + content;
+    });
     // 单 * 斜体：与渲染侧同口径的 flank 判定，误伤时不吞掉星号
     s = s.replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, function (all, before, content, offset, full) {
         const openPos = offset + before.length;
@@ -495,6 +549,37 @@ function mdToggleTaskAt(source, offset) {
     return source.slice(0, offset + 1) + next + source.slice(offset + 2);
 }
 
+// 统计源文中的 Markdown 待办项（- [ ] / - [x]），供文本模式派生任务进度使用。
+// 空内容项不计入（与子任务有效条目口径一致）；围栏代码块由 mdParseBlocks 排除。
+function mdCountTaskList(src) {
+    const source = mdNormalizeSource(src);
+    if (!source.trim()) return { total: 0, done: 0 };
+    let total = 0;
+    let done = 0;
+    mdParseBlocks(source).forEach(function (block) {
+        if (block.type !== 'li' || !block.task) return;
+        if (!String(block.content || '').trim()) return;
+        total++;
+        if (block.checked) done++;
+    });
+    return { total: total, done: done };
+}
+
+// 把源文中所有已勾选待办重置为未勾选（重复任务派生新周期时使用，与子任务重置 completed 同口径）。
+function mdResetTaskListStates(src) {
+    const source = mdNormalizeSource(src);
+    if (!source.trim()) return source;
+    const chars = source.split('');
+    mdParseBlocks(source).forEach(function (block) {
+        if (block.type !== 'li' || !block.task || !block.checked) return;
+        const offset = block.taskOffset;
+        if (offset != null && chars[offset] === '[' && String(chars[offset + 1]).toLowerCase() === 'x') {
+            chars[offset + 1] = ' ';
+        }
+    });
+    return chars.join('');
+}
+
 /* ==================== 行级编辑器（备注 / 子任务描述 / 模板编辑区共用） ==================== */
 // 同一时刻右栏只会打开一个编辑区（详情面板的备注或描述、模板编辑面板），
 // 因此编辑器状态仍保持单例，只把「目标 textarea / 渲染容器」参数化。
@@ -578,18 +663,21 @@ function _mdCurrentTask() {
 }
 
 function _mdResetActiveState() {
+    if (typeof closeSlashCommandPicker === 'function') closeSlashCommandPicker();
     _mdEditor.source = '';
     _mdEditor.blocks = [];
     _mdEditor.activeStart = null;
     _mdEditor.activeTextarea = null;
     _mdEditor.emptyPad = 0;
     _mdEditor.pendingRender = false;
+    _mdEditor.composing = false;
 }
 
 // 收起当前编辑区：落定活动块 → 隐藏编辑器 → 还原 textarea
 function _mdDeactivateTarget() {
     const target = _mdEditor.target;
     if (!target) return;
+    if (typeof mdFormatOnDeactivate === 'function') mdFormatOnDeactivate();
     if (_mdEditor.activeTextarea) _mdCommitActive(false);
     const el = _mdEditorEl();
     if (el) {
@@ -619,6 +707,7 @@ function _mdActivateTarget(cfg) {
     _mdEditor.target = cfg;
     _mdEditor.readOnly = !!cfg.readOnly;
     _mdEditor.source = mdNormalizeSource(ta.value);
+    if (typeof mdFormatOnEditorActivate === 'function') mdFormatOnEditorActivate(cfg, prev);
     _mdEditor.blocks = [];
     _mdEditor.activeStart = null;
     _mdEditor.activeTextarea = null;
@@ -681,6 +770,7 @@ function _mdResolvePlaceholder() {
 function _mdRenderAll(blocksOverride) {
     const el = _mdEditorEl();
     if (!el) return;
+    if (typeof mdFormatOnEditorRebuild === 'function') mdFormatOnEditorRebuild();
     _mdEditor.pendingRender = false;
     const scrollTop = el.scrollTop;
     _mdEditor.blocks = blocksOverride || mdParseBlocks(_mdEditor.source);
@@ -751,8 +841,12 @@ function refreshDetailNotesEditor() {
             editorClass: '',
             placeholder: '任务详情描述',
             readOnly: readOnly,
+            enableFormatBar: true,
             allowAttachmentPaste: true,
             afterSync: null,
+            onTaskToggle: function (source) {
+                if (typeof onTextModeTodoToggled === 'function') onTextModeTodoToggled(source);
+            },
             onSave: function () {
                 if (typeof scheduleWriteModeAutoSave === 'function') scheduleWriteModeAutoSave();
             },
@@ -774,12 +868,15 @@ function refreshDetailNotesEditor() {
             ? getDetailDescriptionPlaceholder()
             : '任务详情描述',
         readOnly: readOnly,
+        enableFormatBar: true,
         allowAttachmentPaste: false,
         afterSync: function (source) {
             const idx = tasks.findIndex(function (t) { return t.id === currentDetailTaskId; });
             if (idx !== -1) tasks[idx].description = source;
         },
-        onSave: null,
+        onSave: function () {
+            if (typeof scheduleWriteModeAutoSave === 'function') scheduleWriteModeAutoSave();
+        },
         onShowTextarea: function (ta) {
             if (typeof autoResizeDetailDescription === 'function') autoResizeDetailDescription(ta);
         }
@@ -804,6 +901,7 @@ function refreshTaskTemplatePanelNotesEditor() {
         editorClass: 'md-editor-tpl',
         placeholder: ta.placeholder || '',
         readOnly: false,
+        enableFormatBar: false,
         allowAttachmentPaste: false,
         afterSync: function (source, target) {
             if (typeof onTaskTemplatePanelNotesInput === 'function') onTaskTemplatePanelNotesInput(target);
@@ -1046,8 +1144,9 @@ function _mdBindEditorEvents(el) {
         if (!_mdEditor.activeTextarea) return;
         if (_mdEditorEl() !== el) return; // 只由当前激活的编辑区处理
         if (el.contains(e.target)) return;
-        // @ 候选面板浮于编辑器外：点选候选不应落定当前块（会重建 DOM 打断选择）
-        if (e.target.closest && e.target.closest('#people-mention-picker')) return;
+        // @ 候选 / / 命令面板浮于编辑器外：点选候选不应落定当前块（会重建 DOM 打断选择）
+        if (e.target.closest && (e.target.closest('#people-mention-picker') || e.target.closest('#slash-command-picker')
+            || e.target.closest('#md-format-toolbar') || e.target.closest('#md-format-style-menu') || e.target.closest('#md-format-link-pop'))) return;
         _mdCommitActive();
     }, true);
 }
@@ -1149,6 +1248,7 @@ function _mdActivateBlockAt(blockStart, caret) {
 
     const ta = document.createElement('textarea');
     ta.className = 'md-block-input';
+    _mdEditor.composing = false; // 新块编辑区从干净的输入法状态开始
     ta.value = block.raw;
     ta.rows = 1;
     ta.spellcheck = false;
@@ -1173,9 +1273,13 @@ function _mdBindActiveTextarea(ta) {
         _mdScheduleSave();
         _mdRerenderGlass();
         if (typeof peopleMentionInputHook === 'function') peopleMentionInputHook(ta);
+        if (typeof slashCommandInputHook === 'function') slashCommandInputHook(ta);
     });
     ta.addEventListener('blur', function () {
         if (typeof closePeopleMentionPicker === 'function') closePeopleMentionPicker();
+        if (typeof closeSlashCommandPicker === 'function') closeSlashCommandPicker();
+        // 划选工具条/链接气泡交互中（焦点临时移到气泡输入框）：不落定当前块
+        if (typeof mdFormatIsInteracting === 'function' && mdFormatIsInteracting()) return;
         // 延后一拍：若紧接着 mousedown 切到别的块，由 _mdSwitchToBlock 接管
         setTimeout(function () {
             if (_mdEditor.activeTextarea !== ta) return;
@@ -1203,7 +1307,9 @@ function _mdBindActiveTextarea(ta) {
         _mdUpdateActiveSource();
         _mdAutoGrow(ta);
         if (typeof peopleMentionInputHook === 'function') peopleMentionInputHook(ta);
+        if (typeof slashCommandInputHook === 'function') slashCommandInputHook(ta);
     });
+    if (typeof mdFormatBindTextarea === 'function') mdFormatBindTextarea(ta);
 }
 
 function _mdActiveBlock() {
@@ -1252,6 +1358,9 @@ function _mdUpdateActiveSource() {
 
 function _mdCommitActive(render) {
     if (typeof closePeopleMentionPicker === 'function') closePeopleMentionPicker();
+    if (typeof closeSlashCommandPicker === 'function') closeSlashCommandPicker();
+    if (typeof mdFormatOnEditorRebuild === 'function') mdFormatOnEditorRebuild();
+    _mdEditor.composing = false;
     const ta = _mdEditor.activeTextarea;
     if (!ta) return 0;
     const block = _mdActiveBlock();
@@ -1316,6 +1425,7 @@ function _mdCommitActiveInPlace() {
     _mdEditor.emptyPad = 0;
     _mdEditor.activeStart = null;
     _mdEditor.activeTextarea = null;
+    if (typeof mdFormatOnEditorRebuild === 'function') mdFormatOnEditorRebuild();
     const wrap = ta.closest('.md-block');
     if (wrap) {
         let b = null;
@@ -1491,6 +1601,7 @@ function _mdCaretFromClick(wrap, e, blockStart) {
 }
 
 function _mdSplitActiveLine(selStart, selEnd) {
+    if (typeof closePeopleMentionPicker === 'function') closePeopleMentionPicker();
     const ta = _mdEditor.activeTextarea;
     const block = _mdActiveBlock();
     if (!ta || !block) return;
@@ -1533,9 +1644,15 @@ function _mdSplitActiveLine(selStart, selEnd) {
 
 function _mdHandleActiveKeydown(e) {
     const ta = e.target;
-    if (e.isComposing || _mdEditor.composing) return;
+    if (e.isComposing) return;
+    if (_mdEditor.composing) {
+        // 组字标记可能因取消组字未触发 compositionend 而残留：Esc 仍放行（交给候选钩子/正常分支）
+        if (e.key !== 'Escape') return;
+        _mdEditor.composing = false;
+    }
 
-    // @ 候选面板打开时优先接管 ↑/↓/Enter/Tab/Esc（须先于块编辑快捷键）
+    // / 命令面板与 @ 候选面板打开时优先接管 ↑/↓/Enter/Tab/Esc（须先于块编辑快捷键）
+    if (typeof slashCommandKeydownHook === 'function' && slashCommandKeydownHook(e, ta)) return;
     if (typeof peopleMentionKeydownHook === 'function' && peopleMentionKeydownHook(e, ta)) return;
 
     const start = ta.selectionStart;
@@ -1543,8 +1660,9 @@ function _mdHandleActiveKeydown(e) {
     const value = ta.value;
     const collapsed = start === end;
 
-    // Esc：落定并退出编辑块
+    // Esc：落定并退出编辑块（候选面板已消费的 Esc 不得穿透到这里）
     if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         _mdCommitActive();
@@ -1682,6 +1800,10 @@ function _mdToggleTask(offset) {
     if (next == null) return;
     _mdEditor.source = next;
     _mdSyncHiddenTextarea();
+    // 文本模式备注目标可接钩子：勾选待办后立即按待办完成比例重算任务进度
+    if (_mdEditor.target && typeof _mdEditor.target.onTaskToggle === 'function') {
+        _mdEditor.target.onTaskToggle(next);
+    }
     _mdRenderAll();
     _mdScheduleSave();
     _mdRerenderGlass();
@@ -1841,6 +1963,8 @@ function renderMarkdownHelpContent() {
             ['**粗体** / __粗体__', '加粗'],
             ['*斜体* / _斜体_', '斜体'],
             ['~~删除线~~', '删除线'],
+            ['++下划线++', '下划线'],
+            ['==高亮==', '高亮'],
             ['`行内代码`', '行内代码']
         ]],
         ['块级', [
@@ -1854,6 +1978,13 @@ function renderMarkdownHelpContent() {
         ['链接与图片', [
             ['[文字](链接)', '链接；仅 http(s) / 站内路径，新标签打开'],
             ['![说明](链接)', '图片；支持粘贴截图自动上传']
+        ]],
+        ['划选工具条', [
+            ['选中文字', '详情备注/描述上方弹出样式工具条；T 悬浮展开段落样式菜单'],
+            ['Ctrl+B / Ctrl+I', '加粗 / 斜体'],
+            ['Ctrl+Shift+X / Ctrl+E', '删除线 / 行内代码'],
+            ['Ctrl+K', '插入或编辑链接'],
+            ['Ctrl+Z / Ctrl+Y', '撤销 / 重做格式操作']
         ]]
     ];
     let html = '';

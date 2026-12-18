@@ -346,7 +346,7 @@ function renderKanbanCard(task, showDetails, showFocusButton) {
         ${typeof renderRecurringTaskBadge === 'function' ? renderRecurringTaskBadge(task) : ''}
         ${timeDisplay ? `<span class="${timeTextClass} flex items-center gap-1 whitespace-nowrap"><i class="far fa-clock"></i>${timeDisplay}</span>` : ''}
         ${focusMinutes > 0 ? `<span class="flex items-center gap-1 text-red-500/90 whitespace-nowrap"><i class="fas fa-stopwatch"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
-        ${task.progress && task.progress > 0 ? `<span class="flex items-center gap-1 text-accent whitespace-nowrap"><i class="fas fa-flag"></i>${task.progress}%</span>` : ''}`;
+        ${renderTaskProgressBadge(task.progress, { extraClass: 'text-accent whitespace-nowrap' })}`;
     return `
         <div class="kanban-task-row task-row flex mb-2.5">
             <div class="kanban-card group relative ${colors.bg} rounded-r-lg p-2.5 flex-1 min-w-0 cursor-pointer hover:opacity-80 transition flex items-center gap-2.5 ${task.completed ? 'opacity-55' : ''}"
@@ -1015,6 +1015,7 @@ function kanbanQuickAdd(colKey) {
         waitingForIds: [],
         subtasks: [{ id: generateId(), text: '', completed: false, originalOrder: 0, startTime: null, reminders: [] }],
         progress: 0,
+        progressSource: 'manual',
         groupId: groupId
     };
     tasks.push(newTask);
@@ -1349,7 +1350,11 @@ function doDeleteList(listId, listName, moveToDefault) {
     saveData();
     renderView();
     if (typeof renderLists === 'function') renderLists();
-    showToast(`已删除清单「${listName}」${moveToDefault ? '，任务已移至默认清单' : ''}`, 'success');
+    if (moveToDefault) {
+        showToast(listName, 'success', null, { line1: '已删除清单', note: '任务已移至默认清单' });
+    } else {
+        showToast(listName, 'success', null, { line1: '已删除清单' });
+    }
 }
 
 // ---------- 视图配置面板（统一框架：utils.js _registerViewConfig） ----------

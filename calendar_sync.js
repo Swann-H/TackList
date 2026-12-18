@@ -576,7 +576,8 @@ function deleteCalendarSubscription(id) {
     if (typeof renderView === 'function') renderView();
     renderCalendarSubscriptions();
     updateCalendarSyncBtnVisibility();
-    showToast(`已删除订阅「${sub.name || '未命名'}」及其 ${taskCount} 条任务与专属清单`, 'success');
+    showToast(sub.name || '未命名', 'success', null,
+        { line1: '已删除订阅', note: '已一并删除 ' + taskCount + ' 条任务与专属清单' });
 }
 
 function toggleCalendarSubscription(id, enabled) {

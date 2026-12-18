@@ -331,6 +331,38 @@ function renderTaskNotesPreview(task, opts) {
     return '<div class="' + cls + '"' + styleAttr + '>' + escapeHtml(text) + '</div>';
 }
 
+// ==================== 文本模式 Markdown 待办计数（卡片摘要行） ====================
+// notes 全文作 key，内容一变即自然失效（与 _taskNotesPlainCache 同范式）
+const _taskTodoStatsCache = new Map();
+const _TASK_TODO_STATS_CACHE_MAX = 400;
+
+// 返回 { total, done }；非文本模式 / Markdown 关闭 / 无有效待办时返回 null
+function _taskTextModeTodoStats(task) {
+    if (!task || (task.mode || 'text') !== 'text') return null;
+    if (typeof _mdIsMarkdownOn === 'function' && !_mdIsMarkdownOn()) return null;
+    if (typeof mdCountTaskList !== 'function') return null;
+    const src = String(task.notes == null ? '' : task.notes);
+    if (!src.trim()) return null;
+    let stats = _taskTodoStatsCache.get(src);
+    if (stats === undefined) {
+        stats = mdCountTaskList(src);
+        if (_taskTodoStatsCache.size >= _TASK_TODO_STATS_CACHE_MAX) _taskTodoStatsCache.clear();
+        _taskTodoStatsCache.set(src, stats);
+    }
+    return stats.total > 0 ? stats : null;
+}
+
+// 文本模式卡片预览区待办摘要行：…… [ 2/5 ]（与子任务卡片「…… [ 已完成/总数 ]」同款）
+// tight=true 时用更小上边距紧跟备注预览。
+function _buildTextModeTodoSummaryHtml(task, opts) {
+    const stats = _taskTextModeTodoStats(task);
+    if (!stats) return '';
+    const tight = !!(opts && opts.tight);
+    const colorCls = task.completed ? 'text-theme-secondary' : 'text-theme-muted';
+    return '<div class="text-xs ' + (tight ? 'mt-0.5' : 'mt-1') + ' ' + colorCls + '">…… [ '
+        + stats.done + '/' + stats.total + ' ]</div>';
+}
+
 // 视图任务卡「任务详情」组合块（各视图统一入口）：文本模式看备注，子任务模式看「任务详情描述 + 子任务列表」。
 // 【文本口径】与提醒 Toast 一致（utils.js buildReminderDisplayMessage）：
 //   子任务模式取 description，文本模式取 notes。
@@ -350,8 +382,14 @@ function renderTaskDetailsBlock(task, opts) {
     const maxLines = opts.maxLines || 4;
     if (!task) return '';
     const isSubtaskMode = (task.mode !== 'text');
-    // 文本模式：备注（与改造前完全一致）
-    if (!isSubtaskMode) return renderTaskNotesPreview(task, { lines: maxLines });
+    // 文本模式：备注预览 + Markdown 待办摘要行（方案 D）
+    // 有待办时预留 1 行给摘要，备注预览行数减 1，总行数预算与改造前一致。
+    if (!isSubtaskMode) {
+        const todoStats = _taskTextModeTodoStats(task);
+        if (!todoStats) return renderTaskNotesPreview(task, { lines: maxLines });
+        const notesHtml = renderTaskNotesPreview(task, { lines: Math.max(1, maxLines - 1) });
+        return notesHtml + _buildTextModeTodoSummaryHtml(task, { tight: !!notesHtml });
+    }
 
     const rows = _buildSubtaskRows(task, 'theme', null, 3);
     const wrap = (inner) => '<div class="text-xs mt-1 space-y-0.5">' + inner + '</div>';
@@ -403,6 +441,39 @@ function resolveToastTitle(title, type) {
     if (Object.values(TOAST_TITLES).includes(t)) return t;
     if (_TOAST_TITLE_STRICT) console.warn('[toast] 标题不在词表内，已回落为 ' + fallback + '：', title);
     return fallback;
+}
+
+// ==================== 双行组合第 1 行（中文动作短语 · 英文状态词） ====================
+// 双行 toast 口径：第 1 行 =「中文短语 · 状态词」，第 2 行 = 对象（任务名/清单名等），
+// 长补充说明走 showToast 第 4 参 opts.note（第 2 行下方小字，text-xs）。
+// ⚠️ 只有真正存在第 2 行内容的 toast 才启用组合第 1 行；纯单概念提示（已保存设置等）维持纯状态词。
+// 例外：「添加任务成功」为用户明示口径，不受「成功类去掉『成功』二字」句式规则约束。
+// 动态短语按模式放行（N 分钟后再次提醒 / 已选中 N 项）；系统通知标题为自由文本，
+// 由调用方传 line1Check:false 跳过词表校验。
+const TOAST_ACTION_LINES = Object.freeze([
+    '添加任务成功', '已从模板创建',
+    '已创建联系人', '已更新头像', '已归档联系人', '已取消归档联系人', '已删除联系人', '已合并联系人', '已移动联系人',
+    '已创建生日倒计时', '已删除倒计时',
+    '已还原', '已永久删除', '已永久删除清单', '已清空回收站',
+    '已删除清单', '已删除清单集', '已归档清单', '已恢复清单',
+    '发现新版本', '已是最新版本',
+    '附件未上传',
+    '已切换字体', '已应用上传的字体', '已移除上传的字体',
+    '已删除订阅', '已跳过此周期', '已顺延过期任务',
+    '已加入表单', '已从表单移除'
+]);
+const _TOAST_ACTION_PATTERNS = [/^\d+ 分钟后再次提醒$/, /^已选中 \d+ 项$/];
+
+// 组合第 1 行：命中短语表/模式则返回「短语 · 状态词」，未命中仅严格模式告警（仍按原样渲染）。
+// 词表外短语照常显示是刻意的：动态短语无法穷举，词表只承担 debug 自查职责。
+function _resolveToastActionLine(opts, tone) {
+    const line1 = String((opts && opts.line1) || '').trim();
+    if (!line1) return '';
+    const known = (opts && opts.line1Check === false)
+        || TOAST_ACTION_LINES.indexOf(line1) !== -1
+        || _TOAST_ACTION_PATTERNS.some(function (re) { return re.test(line1); });
+    if (!known && _TOAST_TITLE_STRICT) console.warn('[toast] 第 1 行短语不在词表内：', line1);
+    return line1 + ' · ' + resolveToastTitle(null, tone);
 }
 
 // ==================== Toast 内核 ====================
@@ -753,15 +824,32 @@ function _toast(cfg) {
 
 // Toast通知 - 游戏任务提示风格
 // 堆叠档由 type 自动决定：success/info → flash（同类顶替），error/warning → notice（最多 3 条）
-function showToast(message, type = 'info', customDuration = null, title = null) {
-    return _toast({
+// 第 4 参（可选）：
+//   字符串 —— 旧签名：状态标题（仍走 TOAST_TITLES 词表校验）
+//   对象   —— 双行组合：{ line1: '添加任务成功', note: '补充说明（第 3 行小字，可省）' }
+//             line1 命中时第 1 行渲染为「中文短语 · 状态词」，message 本体落在第 2 行；
+//             note 渲染为第 2 行下方 text-xs 小字（长补充说明的统一落点，见 TOAST_ACTION_LINES 注释）。
+function showToast(message, type = 'info', customDuration = null, opts = null) {
+    const extra = {};
+    if (typeof opts === 'string') {
+        extra.title = opts; // 旧签名兼容：自由标题仍会被词表回落
+    } else if (opts && typeof opts === 'object') {
+        const line1 = _resolveToastActionLine(opts, type);
+        if (line1) {
+            extra.titleRaw = true;
+            extra.title = line1;
+        }
+        if (opts.note) {
+            extra.extraHtml = '<div class="text-xs text-slate-400 mt-1 relative z-10">' + _toastEscape(opts.note) + '</div>';
+        }
+    }
+    return _toast(Object.assign({
         tone: type,
-        title: title,
         body: message,
         life: customDuration,
         stackKey: _toastProfileOfTone(type),
         clickToClose: true
-    });
+    }, extra));
 }
 
 // ==================== 隐藏 iframe 打印（摘要 / 任务导出共用） ====================
@@ -1233,8 +1321,8 @@ function showReminderToast(title, message, taskId, opts = {}) {
                     if (typeof showToast === 'function') {
                         const snoozeTask = (typeof tasks !== 'undefined') ? tasks.find(t => t.id === taskId) : null;
                         const snoozeMsg = snoozeTask ? buildTaskToastMessage(snoozeTask) : taskTitle;
-                        // 方案 A：标题只表达状态，时机信息并入正文
-                        showToast(snoozeMsg + ' · ' + delayMinutes + ' 分钟后再次提醒', 'info');
+                        // 双行：第 1 行时机（N 分钟后再次提醒），第 2 行任务对象（标题（任务时间））
+                        showToast(snoozeMsg, 'info', null, { line1: delayMinutes + ' 分钟后再次提醒' });
                     }
                 }
             },
@@ -1274,24 +1362,15 @@ function requestNotificationPermission() {
 }
 
 
-// 系统通知（番茄阶段 / 休眠检测等）的 title 是「信息」而非「状态」。
-// 方案 A 下标题行只放状态词，故把标题并入正文首段；系统通知栏仍用原标题（那里只有一行，必须有标题）。
-function _mergeNoticeTitle(title, body) {
-    const t = (title || '').trim();
-    const b = (body || '').trim();
-    if (!t) return b;
-    if (!b) return t;
-    return t + '：' + b;
-}
-
 // type 由调用方按语义指定（如「专注完成」→ success、「系统休眠检测」→ warning），
-// 标题行统一交给 type 派生，不再透传自由文本。
+// 应用内双行化：第 1 行 = 通知标题（自由文本，不进短语词表），第 2 行 = 正文。
+// 桌面系统通知仍用原标题 + 正文两段（sendBackendNotification 不变）。
 function showInAppNotification(title, body, type = 'info') {
     if (typeof sendBackendNotification === 'function') {
         sendBackendNotification(title, body);
     }
     if (!document.hidden) {
-        showToast(_mergeNoticeTitle(title, body), type, 'long');
+        showToast(body, type, 'long', { line1: title, line1Check: false });
         // 页面可见时已直接显示Toast，标记该通知为已展示，避免checkBrowserNotifications重复弹出
         // 键格式与 _notifKey 保持一致（末尾空 subtaskId）
         _displayedNotificationKeys.add(title + ':' + body + ':');
@@ -1312,7 +1391,7 @@ function _displayNotification(n) {
             reminderMinute: n.reminderMinute || 0
         });
     } else {
-        showToast(_mergeNoticeTitle(n.title, n.body), 'info', 'long');
+        showToast(n.body, 'info', 'long', { line1: n.title, line1Check: false });
     }
 }
 
@@ -1541,6 +1620,33 @@ function renderTaskCheckbox(task, opts = {}) {
         return `<div class="${boxClass} rounded-full border-2 flex items-center justify-center ${extraClass} ${colorClass}">${icon}</div>`;
     }
     return `<button onclick="event.stopPropagation(); toggleTaskComplete('${taskId}')" draggable="${draggable}" title="${title}" class="${boxClass} rounded-full border-2 flex items-center justify-center ${extraClass} transition ${colorClass}">${icon}</button>`;
+}
+
+// 统一渲染任务进度圆环 SVG（各视图徽标 + 详情面板共用）
+// 圆环描边用 currentColor，自动继承调用处的主题强调色与深浅色；0% 仅显示轨道环
+// opts: { size: number - 边长 px（默认 16）, className: string - 附加类（颜色类等） }
+function renderTaskProgressRing(progress, opts = {}) {
+    const { size = 16, className = '' } = opts;
+    const p = Math.max(0, Math.min(100, Number(progress) || 0));
+    const r = 5.5;
+    const c = 2 * Math.PI * r;
+    const offset = c * (1 - p / 100);
+    const progressCircle = p > 0
+        ? `<circle cx="8" cy="8" r="${r}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" stroke-linecap="round" transform="rotate(-90 8 8)"></circle>`
+        : '';
+    return `<svg class="flex-shrink-0 ${className}" width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true">` +
+        `<circle cx="8" cy="8" r="${r}" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="2.2"></circle>` +
+        progressCircle +
+        `</svg>`;
+}
+
+// 统一渲染任务进度徽标（各视图共享）：圆环进度图标 + 百分比文字
+// opts: { iconClass: string - 圆环颜色类, extraClass: string - 外层附加类, size: number }
+function renderTaskProgressBadge(progress, opts = {}) {
+    const { iconClass = '', extraClass = '', size = 16 } = opts;
+    const p = Math.max(0, Math.min(100, Math.round(Number(progress) || 0)));
+    if (p <= 0) return '';
+    return `<span class="flex items-center gap-1 ${extraClass}" title="进度 ${p}%">${renderTaskProgressRing(p, { size, className: iconClass })}<span>${p}%</span></span>`;
 }
 
 // 统一获取左侧色条颜色（hex）
@@ -1984,6 +2090,11 @@ function buildListSetChipsHtml(state, activeScope) {
     return parts.join('');
 }
 
+// 重复任务判定：统一口径（repeat 对象且 type 非空），供过滤器匹配与侧边栏计数复用
+function isRecurringTask(task) {
+    return !!(task && task.repeat && task.repeat.type);
+}
+
 // 各条件被预计算为闭包/集合，循环内一次判断全部通过才入结果数组。
 function filterTasks(taskList, opts) {
     // 预计算各筛选条件（在循环外完成，避免每任务重复计算）
@@ -2025,6 +2136,8 @@ function filterTasks(taskList, opts) {
             else if (c.important === false) cf.important = false;
             if (c.urgent === true) cf.urgent = true;
             else if (c.urgent === false) cf.urgent = false;
+            if (c.recurring === true) cf.recurring = true;
+            else if (c.recurring === false) cf.recurring = false;
             if (c.timeRange) {
                 const b = getDateBounds();
                 const dayOffset = settings.weekStart === 'monday' ? 1 : 0;
@@ -2159,6 +2272,7 @@ function filterTasks(taskList, opts) {
             if (cf.important === false && task.important) continue;
             if (cf.urgent === true && !task.urgent) continue;
             if (cf.urgent === false && task.urgent) continue;
+            if (cf.recurring !== undefined && isRecurringTask(task) !== cf.recurring) continue;
             if (cf.waitingOnly && (task.completed || !(task.waitingForIds || []).length)) continue;
             if (cf.timeCheck && !cf.timeCheck(task)) continue;
         }

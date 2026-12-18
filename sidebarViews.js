@@ -595,7 +595,7 @@ function deleteListInput() {
             }
             renderView();
             updateSidebarHighlight();
-            showToast(`已删除清单集「${listName}」，子清单已移回顶层`, 'success');
+            showToast(listName, 'success', null, { line1: '已删除清单集', note: '子清单已移回顶层' });
             return;
         }
 
@@ -717,7 +717,7 @@ function renderArchivedView(container) {
                             <i class="fas fa-undo mr-1"></i>恢复
                         </button>
                         <button onclick="deleteArchivedList('${list.id}')" class="px-3 py-1.5 text-sm rounded-lg tone-outline-red transition" id="archived-delete-btn-${list.id}">
-                            <i class="fas fa-trash mr-1"></i>彻底删除
+                            <i class="fas fa-trash mr-1"></i>永久删除
                         </button>
                     </div>
                 </div>
@@ -806,7 +806,7 @@ function renderArchivedTaskCard(task) {
                     ${listName ? `<span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background-color: ${listColor}"></span>${listName}</span>` : ''}
                     ${renderTagCapsules(task, 'auto', 'right')}
                     ${focusMinutes > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-stopwatch text-red-500"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
-                    ${progress > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-flag text-accent"></i>${progress}%</span>` : ''}
+                    ${renderTaskProgressBadge(progress, { iconClass: 'text-accent' })}
                 </div>
                 <div class="font-medium ${task.completed ? 'text-theme-muted' : 'text-theme-primary'}">
                     ${task.title || '新任务'}
@@ -843,7 +843,7 @@ function archiveList(listId) {
     renderTags();
     renderFilters();
     renderView();
-    showToast(`已归档清单「${list.name}」`, 'success');
+    showToast(list.name, 'success', null, { line1: '已归档清单' });
 }
 
 function restoreList(listId) {
@@ -862,7 +862,7 @@ function restoreList(listId) {
     renderFilters();
     renderView();
     updateSidebarHighlight();
-    showToast(`已恢复清单「${list.name}」`, 'success');
+    showToast(list.name, 'success', null, { line1: '已恢复清单' });
 }
 
 function deleteArchivedList(listId) {
@@ -888,7 +888,7 @@ function deleteArchivedList(listId) {
         renderFilters();
         renderView();
         updateSidebarHighlight();
-        showToast(`已永久删除清单「${listName}」及其所有任务`, 'success');
+        showToast(listName, 'success', null, { line1: '已永久删除清单', note: '及其所有任务' });
         return;
     }
 
@@ -897,7 +897,7 @@ function deleteArchivedList(listId) {
     const btn = document.getElementById(`archived-delete-btn-${listId}`);
     if (btn) {
         btn.style.cssText = 'padding: 0.375rem 0.75rem; font-size: 0.875rem; color: #ffffff; background-color: #dc2626; border: 1px solid #dc2626; border-radius: 0.5rem; cursor: pointer; transition: all 0.2s;';
-        btn.innerHTML = '<i class="fas fa-trash mr-1"></i>确认彻底删除';
+        btn.innerHTML = '<i class="fas fa-trash mr-1"></i>确认永久删除';
     }
 
     setTimeout(() => {
@@ -905,7 +905,7 @@ function deleteArchivedList(listId) {
             archivedDeleteConfirming = null;
             if (btn) {
                 btn.style.cssText = '';
-                btn.innerHTML = '<i class="fas fa-trash mr-1"></i>彻底删除';
+                btn.innerHTML = '<i class="fas fa-trash mr-1"></i>永久删除';
             }
         }
     }, 3000);
@@ -1837,6 +1837,8 @@ function matchFilterConditions(task, filter, listSet) {
     if (c.important === false && task.important) return false;
     if (c.urgent === true && !task.urgent) return false;
     if (c.urgent === false && task.urgent) return false;
+    if (c.recurring === true && !isRecurringTask(task)) return false;
+    if (c.recurring === false && isRecurringTask(task)) return false;
 
     if (c.timeRange) {
         const now = new Date();
@@ -2234,11 +2236,8 @@ function renderFilterConfigPanel(existingFilter) {
         ${optionSection('tag')}
         ${optionSection('people')}
         <div class="people-cfg-section">
-            <div class="people-cfg-title"><i class="fas fa-flag"></i>优先级</div>
-            <div class="filter-pill-group mt-2">
-                <button type="button" id="filter-config-waiting" class="filter-pill ${_filterConfigPicks.waiting ? 'detail-tag-pill-selected' : 'detail-tag-pill'}" data-id="waitingOnly" aria-pressed="${_filterConfigPicks.waiting}" title="只显示未完成且标记了等待对方的任务" style="--tag-color:#f59e0b;${getTagSolidStyle('#f59e0b')}"><i class="fas fa-hourglass-half mr-1"></i>仅等待中任务</button>
-            </div>
-            <div class="mt-3">
+            <div class="people-cfg-title"><i class="fas fa-flag"></i>任务属性</div>
+            <div class="mt-2">
                 <div class="text-xs text-theme-muted mb-1">重要</div>
                 <div class="flex gap-2">
                     <label class="inline-flex items-center gap-1 text-xs cursor-pointer text-theme-secondary"><input type="radio" name="filter-important" value="" ${c.important === null || c.important === undefined ? 'checked' : ''}> 不限</label>
@@ -2254,6 +2253,18 @@ function renderFilterConfigPanel(existingFilter) {
                     <label class="inline-flex items-center gap-1 text-xs cursor-pointer text-theme-secondary"><input type="radio" name="filter-urgent" value="false" ${c.urgent === false ? 'checked' : ''}> 不紧急</label>
                 </div>
             </div>
+            <div class="mt-2">
+                <div class="text-xs text-theme-muted mb-1">重复任务</div>
+                <div class="flex gap-2">
+                    <label class="inline-flex items-center gap-1 text-xs cursor-pointer text-theme-secondary"><input type="radio" name="filter-recurring" value="" ${c.recurring === null || c.recurring === undefined ? 'checked' : ''}> 不限</label>
+                    <label class="inline-flex items-center gap-1 text-xs cursor-pointer text-theme-secondary"><input type="radio" name="filter-recurring" value="true" ${c.recurring === true ? 'checked' : ''}> 仅重复任务</label>
+                    <label class="inline-flex items-center gap-1 text-xs cursor-pointer text-theme-secondary"><input type="radio" name="filter-recurring" value="false" ${c.recurring === false ? 'checked' : ''}> 仅非重复任务</label>
+                </div>
+            </div>
+            <div class="mt-2">
+                <div class="text-xs text-theme-muted mb-1">等待中</div>
+                <label class="inline-flex items-center gap-1 text-xs cursor-pointer text-theme-secondary" title="只显示未完成且标记了等待对方的任务"><input type="checkbox" id="filter-config-waiting" ${_filterConfigPicks.waiting ? 'checked' : ''}> 仅等待中任务</label>
+            </div>
         </div>
     `;
 
@@ -2261,15 +2272,10 @@ function renderFilterConfigPanel(existingFilter) {
     _bindFilterConfigListSets();
     ['list', 'tag', 'people'].forEach(kind => _bindFilterConfigRows(kind));
 
-    const waitingBtn = document.getElementById('filter-config-waiting');
-    if (waitingBtn) {
-        waitingBtn.addEventListener('click', e => {
-            e.stopPropagation();
-            _filterConfigPicks.waiting = !_filterConfigPicks.waiting;
-            const on = _filterConfigPicks.waiting;
-            waitingBtn.classList.toggle('detail-tag-pill-selected', on);
-            waitingBtn.classList.toggle('detail-tag-pill', !on);
-            waitingBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    const waitingCheck = document.getElementById('filter-config-waiting');
+    if (waitingCheck) {
+        waitingCheck.addEventListener('change', () => {
+            _filterConfigPicks.waiting = waitingCheck.checked;
         });
     }
 
@@ -2391,8 +2397,10 @@ function saveFilterInput() {
     // 收集优先级
     const importantRadio = document.querySelector('input[name="filter-important"]:checked');
     const urgentRadio = document.querySelector('input[name="filter-urgent"]:checked');
+    const recurringRadio = document.querySelector('input[name="filter-recurring"]:checked');
     const important = importantRadio ? (importantRadio.value === '' ? null : importantRadio.value === 'true') : null;
     const urgent = urgentRadio ? (urgentRadio.value === '' ? null : urgentRadio.value === 'true') : null;
+    const recurring = recurringRadio ? (recurringRadio.value === '' ? null : recurringRadio.value === 'true') : null;
 
     const conditions = {
         listIds: listIds,
@@ -2402,6 +2410,7 @@ function saveFilterInput() {
         waitingOnly: waitingOnly,
         important: important,
         urgent: urgent,
+        recurring: recurring,
         timeRange: timeRange || null,
         customStartDate: timeRange === 'custom' ? (document.getElementById('new-filter-customStart')?.value || null) : null,
         customEndDate: timeRange === 'custom' ? (document.getElementById('new-filter-customEnd')?.value || null) : null

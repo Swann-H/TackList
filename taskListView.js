@@ -834,7 +834,7 @@ function buildTaskListItemHtml(task, useShortTime, opts) {
             <div class="flex items-center gap-2 flex-shrink-0 text-xs text-theme-primary whitespace-nowrap">
                 ${(typeof renderAttachmentBadge === 'function') ? renderAttachmentBadge(task) : ''}
                 ${tagCapsules}
-                ${progress > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-flag text-accent-light"></i>${progress}%</span>` : ''}
+                ${renderTaskProgressBadge(progress, { iconClass: 'text-accent-light' })}
                 ${focusMinutes > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-stopwatch text-red-400"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
                 ${listName ? `<span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background-color: ${listColor}"></span><span class="hidden sm:inline">${listName}</span></span>` : ''}
                 ${typeof renderRecurringTaskBadge === 'function' ? renderRecurringTaskBadge(task) : ''}
@@ -1638,7 +1638,7 @@ function buildScheduleDayCardHtml(date, dayTasks) {
                         ${typeof renderRecurringTaskBadge === 'function' ? renderRecurringTaskBadge(task) : ''}
                         ${renderTagCapsules(task, 'auto', 'right')}
                         ${focusMinutes > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-stopwatch text-red-500"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
-                        ${task.progress && task.progress > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-flag text-accent"></i>${task.progress}%</span>` : ''}
+                        ${renderTaskProgressBadge(task.progress, { iconClass: 'text-accent' })}
                     </div>
                     <div class="font-medium ${task.completed ? 'text-theme-secondary' : 'text-theme-primary'}">
                         ${task.title || '新任务'}

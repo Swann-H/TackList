@@ -153,7 +153,7 @@ function createBirthdayCountdown(personId) {
     saveData();
     renderPeopleList();
     if (typeof renderSidebarCountdown === 'function') renderSidebarCountdown();
-    showToast('已创建生日倒计时：' + item.name, 'success');
+    showToast(item.name, 'success', null, { line1: '已创建生日倒计时' });
 }
 
 // 解除关联：只清 countdownId，不删除倒计时本体；就地移除表单行，不打断其它未保存输入
@@ -1337,7 +1337,7 @@ function quickUploadPersonAvatar(personId) {
                 p.updatedAt = Date.now();
                 saveData();
                 renderPeopleList();
-                showToast('已更新头像：' + p.name, 'success');
+                showToast(p.name, 'success', null, { line1: '已更新头像' });
             });
         }).catch(function (err) {
             const tooLarge = err && err.message === 'too-large';
@@ -2006,7 +2006,11 @@ function _doTogglePersonArchived(person) {
     person.updatedAt = Date.now();
     saveData();
     renderPeopleList();
-    showToast(person.archived ? '已归档：' + person.name + '（正文提及保留，显示为灰色）' : '已取消归档：' + person.name, 'success');
+    if (person.archived) {
+        showToast(person.name, 'success', null, { line1: '已归档联系人', note: '正文提及保留，显示为灰色' });
+    } else {
+        showToast(person.name, 'success', null, { line1: '已取消归档联系人' });
+    }
 }
 
 function confirmDeletePerson(id, fromForm) {
@@ -2068,12 +2072,33 @@ function _doConfirmDeletePerson(id) {
     }
     saveData();
     renderPeopleList();
-    showToast(count > 0 ? '已删除：' + person.name + '（' + count + ' 个任务中的 @' + person.name + ' 保留为普通文本）' : '已删除：' + person.name, 'success');
+    if (count > 0) {
+        showToast(person.name, 'success', null,
+            { line1: '已删除联系人', note: count + ' 个任务中的 @' + person.name + ' 保留为普通文本' });
+    } else {
+        showToast(person.name, 'success', null, { line1: '已删除联系人' });
+    }
 }
 
 /* ==================== FR-02 @ 候选面板 ==================== */
 
 let _mp = { open: false, ta: null, at: -1, query: '', items: [], active: 0 };
+// 粘性静默：用户以 Esc / 终止标点结束候选后，同一 @ 位置继续输入（query 未缩短）不再重弹；
+// 退格缩短 query、删除 @、光标移动或重新输入 @ 时自然解除
+let _mpDismissed = { ta: null, at: -1, queryLength: 0 };
+// 本次 Esc 按键已被候选消费（keyup 前持续生效）：防止同一次按键的自动重复或重复 keydown
+// 穿透到 markdown 的「Esc=落定当前块」分支 / 书写态退出，导致编辑态丢失
+let _peoplePickerEscDown = false;
+// 提及查询有效字符：字母、数字与姓名中点（· ・ • ･）；空白、标点、符号、@ 均视为终止符
+const _MENTION_DOT_CHARS = '·・•･';
+let _mentionQueryCharRe = null;
+try { _mentionQueryCharRe = /[\p{L}\p{N}]/u; }
+catch (e) { _mentionQueryCharRe = /[A-Za-z0-9\u00C0-\u024F\u3400-\u4DBF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/; }
+function _isMentionQueryChar(ch) {
+    if (!ch) return false;
+    if (_MENTION_DOT_CHARS.indexOf(ch) !== -1) return true;
+    return _mentionQueryCharRe.test(ch);
+}
 
 function _peoplePickerAllowed(ta) {
     if (!ta) return false;
@@ -2092,18 +2117,34 @@ function peopleMentionInputHook(ta) {
     for (let i = caret - 1; i >= 0 && caret - i <= 31; i--) {
         const ch = value[i];
         if (ch === '@') { at = i; break; }
-        if (/\s/.test(ch)) break;
+        // 查询只允许字母/数字/姓名中点；空白、标点、符号等终止当前提及
+        if (!_isMentionQueryChar(ch)) break;
     }
-    if (at === -1) { closePeopleMentionPicker(); return; }
+    if (at === -1) {
+        // 候选原本打开且 @ 仍在（被终止标点/符号结束）：记入粘性静默后再关闭；
+        // 删除 @ 本身则直接关闭，不写静默记忆
+        if (_mp.open && _mp.ta === ta && _mp.at >= 0 && value.charAt(_mp.at) === '@') {
+            dismissPeopleMentionPicker();
+        } else {
+            closePeopleMentionPicker();
+        }
+        return;
+    }
     // 行首、空白后、以及中文等非 ASCII 字符后（如「要和@张三对接」）均触发；
     // 仅当 @ 紧贴 ASCII 词字符（字母/数字、邮箱常见符号、反斜杠转义）时不触发
     if (at > 0 && /[A-Za-z0-9_.+\-\\]/.test(value[at - 1])) { closePeopleMentionPicker(); return; }
     // 代码区内的 @ 不触发（行内代码/围栏代码块）
     if (_maskMentionCodeRegions(value)[at] !== '@') { closePeopleMentionPicker(); return; }
     const query = value.slice(at + 1, caret);
+    // 粘性静默检查：dismiss 记忆命中（同输入框、同 @ 位置、query 未缩短）时不打开。
+    // 记忆长度取 max(1)：@ 后未输入内容就 Esc 的，随后补打字符同样静默；退格删回空 @ 仍可重新浏览全量列表
+    if (_mpDismissed.ta === ta && _mpDismissed.at === at && query.length >= Math.max(_mpDismissed.queryLength, 1)) { closePeopleMentionPicker(); return; }
     const items = _buildMentionCandidates(query);
     if (!items.length) { closePeopleMentionPicker(); return; }
+    // 与 / 命令面板互斥
+    if (typeof closeSlashCommandPicker === 'function') closeSlashCommandPicker();
     const sameTarget = _mp.open && _mp.ta === ta && _mp.at === at && _mp.query === query;
+    _mpDismissed = { ta: null, at: -1, queryLength: 0 };
     _mp.open = true;
     _mp.ta = ta;
     _mp.at = at;
@@ -2172,6 +2213,12 @@ function _mpRender() {
             '</div>';
         }
     });
+    const activeItem = _mp.items[_mp.active];
+    const confirmLabel = activeItem && activeItem.type === 'create' ? '创建联系人' : '选择';
+    html += '<div class="people-picker-hint">' +
+        '<span><kbd>Tab</kbd>/<kbd>Ctrl+Enter</kbd>' + confirmLabel + '</span>' +
+        '<span><kbd>Esc</kbd>关闭</span>' +
+    '</div>';
     picker.innerHTML = html;
     picker.classList.remove('hidden');
 }
@@ -2231,8 +2278,32 @@ function closePeopleMentionPicker() {
     if (picker) { picker.classList.add('hidden'); picker.innerHTML = ''; }
 }
 
-// 键盘钩子：候选打开时接管 ↑/↓/Enter/Tab/Esc；返回 true 表示已消费
+// Esc / 终止标点语义：关闭面板并记入粘性静默——用户已表达这次 @ 与联系人无关，继续输入不再骚扰；
+// 退格缩短 query、删除 @、光标移动或重新输入 @ 时记忆自然失效
+function dismissPeopleMentionPicker() {
+    const ta = (_mp.open && _mp.ta) ? _mp.ta : null;
+    if (ta && _mp.at >= 0) {
+        _mpDismissed = { ta: ta, at: _mp.at, queryLength: _mp.query.length };
+    }
+    closePeopleMentionPicker();
+    // 摆脱候选后保持输入框焦点与选区，避免后续输入落空
+    if (ta && ta.isConnected && document.activeElement !== ta) {
+        try { ta.focus({ preventScroll: true }); } catch (e) { ta.focus(); }
+    }
+}
+
+// 键盘钩子：候选打开时接管 ↑/↓/Tab/Ctrl+Enter/Esc；返回 true 表示已消费
 function peopleMentionKeydownHook(e, ta) {
+    // 非 Esc 按键：复位 Esc 消费标记（防止 keyup 丢失时永久吞 Esc）
+    if (e.key !== 'Escape' && _peoplePickerEscDown) _peoplePickerEscDown = false;
+    // Esc 连击/按键重复保护：同一次 Esc 按键（含自动重复）在候选关闭后继续吞掉，
+    // 绝不让它落到 markdown 的「Esc=落定当前块」或书写态退出分支
+    if (e.key === 'Escape' && (e.repeat || _peoplePickerEscDown)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        return true;
+    }
     if (!_mp.open || _mp.ta !== ta) return false;
     if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -2246,14 +2317,30 @@ function peopleMentionKeydownHook(e, ta) {
         _mpRender();
         return true;
     }
-    if (e.key === 'Enter' || e.key === 'Tab') {
+    // Ctrl+Enter（Mac ⌘+Enter）：确认当前高亮候选（联系人插入 / 创建项建人并插入）
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        _mpSelect(_mp.active);
+        return true;
+    }
+    // Tab：保留为辅助确认键（与 Ctrl+Enter 等效）
+    if (e.key === 'Tab') {
         e.preventDefault();
         _mpSelect(_mp.active);
         return true;
     }
+    // 普通 Enter（含 Shift+Enter）：不作为候选确认/创建快捷键，结束候选并放行换行/拆行
+    if (e.key === 'Enter' && !e.altKey) {
+        dismissPeopleMentionPicker();
+        return false;
+    }
     if (e.key === 'Escape') {
         e.preventDefault();
-        closePeopleMentionPicker(); // Esc 仅关面板，已输入的 @查询 文本保留
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        dismissPeopleMentionPicker(); // Esc 关面板 + 粘性静默，已输入的 @查询 文本保留
+        _peoplePickerEscDown = true; // 本次 Esc 按键已消费，重复 keydown 继续吞掉
         return true;
     }
     return false;
@@ -2272,7 +2359,7 @@ function _mpSelect(idx) {
             closePeopleMentionPicker();
             return;
         }
-        showToast('已创建联系人：' + person.name, 'success');
+        showToast(person.name, 'success', null, { line1: '已创建联系人' });
     } else {
         person = item.person;
     }
@@ -2793,7 +2880,8 @@ function _doMergePerson(sourceId, targetId) {
     saveData();
     renderPeopleList();
     if (currentPersonId === targetId) renderView();
-    showToast('已合并：' + source.name + ' → ' + target.name + '（' + affected + ' 个任务的提及已改写），可到目标联系人资料中补充信息', 'success');
+    showToast(source.name + ' → ' + target.name, 'success', null,
+        { line1: '已合并联系人', note: affected + ' 个任务的提及已改写，可到目标联系人资料中补充信息' });
 }
 
 /* ==================== 联系人字段配置（新建表单预置项目） ==================== */
@@ -2855,11 +2943,11 @@ function togglePeopleFieldBuiltin(kind) {
     const idx = list.findIndex(function (f) { return f.builtin === kind; });
     if (idx >= 0) {
         list.splice(idx, 1);
-        showToast('已从表单移除：' + meta.label + '（已有内容保留）', 'success');
+        showToast(meta.label, 'success', null, { line1: '已从表单移除', note: '已有内容保留' });
     } else {
         if (list.length >= 20) { showToast('最多设置 20 个项目', 'warning'); return; }
         list.push({ id: 'pf_builtin_' + kind, label: meta.label, builtin: kind });
-        showToast('已加入表单：' + meta.label, 'success');
+        showToast(meta.label, 'success', null, { line1: '已加入表单' });
     }
     saveData();
     renderPeopleFieldTemplateList();
@@ -3068,7 +3156,7 @@ function peopleBatchArchive(archived) {
     peopleBatchSelected = [];
     saveData();
     renderView();
-    showToast((archived ? '已归档 ' : '已取消归档 ') + n + ' 个联系人', 'success');
+    showToast(n + ' 个', 'success', null, { line1: archived ? '已归档联系人' : '已取消归档联系人' });
 }
 
 function peopleBatchMoveGroup(gid) {
@@ -3084,7 +3172,8 @@ function peopleBatchMoveGroup(gid) {
     peopleBatchSelected = [];
     saveData();
     renderView();
-    showToast('已移动 ' + n + ' 个联系人到「' + (target ? (getGroupDefs('people').find(function (g) { return g.id === target; }) || {}).name || '未命名分组' : GROUP_DEFAULT_NAME) + '」', 'success');
+    const groupName = target ? (getGroupDefs('people').find(function (g) { return g.id === target; }) || {}).name || '未命名分组' : GROUP_DEFAULT_NAME;
+    showToast(n + ' 个 → 「' + groupName + '」', 'success', null, { line1: '已移动联系人' });
 }
 
 function peopleBatchDelete() {
@@ -3106,7 +3195,7 @@ function peopleBatchDelete() {
             peopleBatchSelected = [];
             saveData();
             renderView();
-            showToast('已删除 ' + ids.length + ' 个联系人', 'success');
+            showToast(ids.length + ' 个', 'success', null, { line1: '已删除联系人' });
         },
         null,
         { confirmLabel: '删除', cancelLabel: '取消' }
@@ -3216,9 +3305,32 @@ function initPeopleBindings() {
         if (e.key === 'Escape' && _personCardId) closePersonCard();
     });
 
+    // @ 候选面板打开时，点击非交互空白区域（面板空白/块间空隙/另一段渲染态正文/遮罩类区域）
+    // = 仅摆脱候选：写入粘性静默记忆，不落定 Markdown 当前块、不切换编辑块，
+    // 焦点留在正文，摆脱后可无缝继续输入。stopPropagation 拦在 markdown.js 的
+    // 「点击编辑器外=落定」监听（编辑器创建时后注册）之前；preventDefault 抑制
+    // 兼容 mousedown 事件（切块/落定走 mousedown）并阻止焦点转移。
+    // 点击可交互元素（其他输入框/按钮等）不拦截，交给正常焦点流转（候选随后随 blur 关闭）
+    document.addEventListener('pointerdown', function (e) {
+        if (!_mp.open || !_mp.ta) return;
+        const t = e.target;
+        if (!t || !t.closest) return;
+        if (t.closest('#people-mention-picker')) return;
+        if (t.closest('input, textarea, button, select, a, [contenteditable="true"]')) return;
+        dismissPeopleMentionPicker();
+        e.preventDefault();
+        e.stopPropagation();
+    }, true);
+
     // 滚动时收起候选面板（fixed 定位不跟随滚动，避免悬空错位）
     document.addEventListener('scroll', function () {
         if (_mp.open) closePeopleMentionPicker();
     }, true);
+
+    // Esc 一次性消费状态：松开 Esc 或窗口失焦时复位（避免 keyup 丢失时永久吞 Esc）
+    document.addEventListener('keyup', function (e) {
+        if (e.key === 'Escape') _peoplePickerEscDown = false;
+    });
+    window.addEventListener('blur', function () { _peoplePickerEscDown = false; });
 }
 initPeopleBindings();

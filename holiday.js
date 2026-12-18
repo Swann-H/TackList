@@ -1353,6 +1353,13 @@ function renderWorkdaySubSettings(resetPending) {
     const savedType = (m && m.type) ? m.type : 'double';
     const type = _workdayPendingType || savedType;
     sel.value = ['double', 'single', 'alternating', 'custom'].indexOf(type) !== -1 ? type : 'double';
+    // 同步分段控件选中态（隐藏 input 值被程序改写时，按钮高亮需跟随）
+    const modeSeg = document.querySelector('.seg[data-seg-for="workday-mode-select"]');
+    if (modeSeg) {
+        modeSeg.querySelectorAll('button').forEach(function (b) {
+            b.classList.toggle('seg-active', b.dataset.value === sel.value);
+        });
+    }
     if (type === 'double') {
         wrap.innerHTML = '';
         wrap.style.display = 'none';

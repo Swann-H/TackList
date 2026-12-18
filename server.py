@@ -39,7 +39,7 @@ except Exception:
     summary_export = None
 
 PORT = 14438
-APP_VERSION = '11.8.6'  # 发版时与 tag 同步修改；/api/version 与升级检查均以此为准
+APP_VERSION = '11.8.7'  # 发版时与 tag 同步修改；/api/version 与升级检查均以此为准
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(DIRECTORY, 'data.json')
 LOCK_FILE = os.path.join(DIRECTORY, '.data.lock')
@@ -51,6 +51,24 @@ ATTACHMENT_DIR = os.path.join(DIRECTORY, 'attachments')
 ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024  # 单文件上限 20MB
 ATTACHMENT_INLINE_MIME = {
     'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif'
+}
+# 浏览器可内联预览的「非图片」类型：附件详情卡单击文件名 = 新标签页打开。
+# 刻意收窄白名单（PDF/纯文本类）；SVG/HTML 等可执行内容仍一律按附件下载。
+ATTACHMENT_PREVIEW_MIME = {
+    'application/pdf', 'text/plain', 'text/markdown', 'text/csv', 'application/json'
+}
+# 允许「用系统默认程序打开」的扩展名白名单：上传白名单含 octet-stream（任意后缀可上传），
+# 若无条件调用 os.startfile，.exe/.bat/.ps1/.lnk 等会被单击直接执行，故只放行文档/压缩包/媒体类。
+ATTACHMENT_OPEN_EXTS = {
+    # Office 三件套 / WPS / 常见文档
+    '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
+    '.wps', '.et', '.dps', '.ksheet',
+    '.rtf', '.odt', '.ods', '.odp', '.pdf', '.txt', '.md', '.csv', '.json',
+    # 压缩包
+    '.zip', '.7z', '.rar', '.tar', '.gz', '.bz2', '.xz',
+    # 音视频
+    '.mp4', '.webm', '.mov', '.avi', '.mkv',
+    '.mp3', '.m4a', '.wav', '.flac', '.ogg',
 }
 ATTACHMENT_ALLOWED_MIME = {
     'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif',
@@ -4258,8 +4276,9 @@ class TodoHandler(BaseHTTPRequestHandler):
                 self.send_error_json("Read attachment failed", 500)
                 return
             mime = mimetypes.guess_type(fp)[0] or 'application/octet-stream'
-            # 仅栅格图片允许 inline；SVG 等同源可执行内容一律按附件下载
-            is_image = mime in ATTACHMENT_INLINE_MIME
+            # 栅格图片与浏览器可预览类型（PDF/纯文本类）允许 inline；其余
+            # （含 SVG/HTML 等可执行内容）一律 attachment 下载 + nosniff，杜绝内联执行
+            inline_ok = mime in ATTACHMENT_INLINE_MIME or mime in ATTACHMENT_PREVIEW_MIME
             display_name = os.path.basename(fp)[len(file_id) + 1:] or 'file'
             try:
                 quoted = urllib.parse.quote(display_name, safe='')
@@ -4269,7 +4288,7 @@ class TodoHandler(BaseHTTPRequestHandler):
             self.send_header('Content-Type', mime)
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Content-Disposition',
-                             ('inline' if is_image else 'attachment') +
+                             ('inline' if inline_ok else 'attachment') +
                              '; filename="%s"; filename*=UTF-8\'\'%s' % (display_name.encode('ascii', 'ignore').decode() or 'file', quoted))
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Cache-Control', 'private, max-age=3600')
@@ -4877,6 +4896,104 @@ class TodoHandler(BaseHTTPRequestHandler):
                     'version': int(time.time() * 1000),
                     'size': len(body)
                 })
+                return
+
+            # 附件「用默认程序打开」：POST /api/attachments/<taskId>/<fileId>/open
+            # 浏览器无法直接调起桌面程序，由服务在本机按系统关联打开磁盘上的落盘文件
+            # （Windows os.startfile；macOS open；Linux xdg-open），编辑保存直接写回附件。
+            # 扩展名不在白名单内一律 415，由前端回退到「打开所在文件夹」。
+            if path.startswith('/api/attachments/') and path.endswith('/open'):
+                parts = path[len('/api/attachments/'):][:-len('/open')].split('/')
+                if len(parts) != 2 or any(not p for p in parts):
+                    self.send_error_json("Invalid open path", 400)
+                    return
+                task_id = attachment_safe_id(urllib.parse.unquote(parts[0]))
+                file_id = attachment_safe_id(urllib.parse.unquote(parts[1]))
+                fp = attachment_find_file(task_id, file_id) if task_id and file_id else None
+                if not fp or not os.path.isfile(fp):
+                    self.send_error_json("Attachment not found", 404)
+                    return
+                ext = os.path.splitext(fp)[1].lower()
+                if ext not in ATTACHMENT_OPEN_EXTS:
+                    self.send_error_json("Unsupported file type for open: %s" % (ext or '(none)'), 415)
+                    return
+                try:
+                    if IS_WINDOWS:
+                        os.startfile(fp)
+                    elif sys.platform == 'darwin':
+                        subprocess.Popen(['open', fp], stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, start_new_session=True)
+                    else:
+                        # Linux：服务常由 nohup / 自启动脚本拉起，DISPLAY/DBUS 可能缺失，
+                        # 需用 _gui_session_env 补齐图形会话环境变量；xdg-open 按桌面
+                        # MIME 关联调起 LibreOffice/WPS/归档管理器等默认程序。
+                        opener = shutil.which('xdg-open')
+                        if not opener:
+                            self.send_error_json("xdg-open not found", 501)
+                            return
+                        proc = subprocess.Popen([opener, fp], env=_gui_session_env(),
+                                                stdout=subprocess.DEVNULL,
+                                                stderr=subprocess.DEVNULL, start_new_session=True)
+                        # xdg-open 找不到关联程序 / 连不上显示服务时会很快非 0 退出；
+                        # 仍在运行（或 0 退出）则视为已交给桌面程序，前端无需回退。
+                        try:
+                            rc = proc.wait(timeout=0.6)
+                        except subprocess.TimeoutExpired:
+                            rc = 0
+                        if rc != 0:
+                            self.send_error_json("Open failed (xdg-open exit %d)" % rc, 500)
+                            return
+                except OSError as e:
+                    self.send_error_json("Open failed: %s" % str(e), 500)
+                    return
+                self.send_json_response({'success': True})
+                return
+
+            # 附件「打开所在文件夹」：POST /api/attachments/<taskId>/reveal（打开任务附件目录）
+            #                  或 POST /api/attachments/<taskId>/<fileId>/reveal（定位并选中文件）
+            # 浏览器无权限直接调起资源管理器，由服务在其所在机器上打开/定位
+            # （Windows explorer；macOS open；Linux xdg-open）。
+            # 仅当浏览器与服务同一台机器时对用户有意义；手机访问时打开的是服务所在电脑的窗口。
+            if path.startswith('/api/attachments/') and path.endswith('/reveal'):
+                parts = path[len('/api/attachments/'):][:-len('/reveal')].split('/')
+                if not parts or len(parts) > 2 or any(not p for p in parts):
+                    self.send_error_json("Invalid reveal path", 400)
+                    return
+                task_id = attachment_safe_id(urllib.parse.unquote(parts[0]))
+                folder = os.path.join(ATTACHMENT_DIR, task_id) if task_id else None
+                select_file = len(parts) == 2
+                if select_file:
+                    file_id = attachment_safe_id(urllib.parse.unquote(parts[1]))
+                    fp = attachment_find_file(task_id, file_id) if task_id and file_id else None
+                    if not fp or not os.path.isfile(fp):
+                        self.send_error_json("Attachment not found", 404)
+                        return
+                else:
+                    if not task_id or not os.path.isdir(folder):
+                        self.send_error_json("Attachment folder not found", 404)
+                        return
+                    fp = folder
+                try:
+                    if IS_WINDOWS:
+                        # /select, 与路径必须拆成两个参数：拼成 '/select,' + 路径 时，
+                        # 含空格路径会被 list2cmdline 整体包进一对引号，explorer 解析失败
+                        # 回退打开「文档」目录；拆开后含空格路径单独加引号，为文档格式。
+                        if select_file:
+                            subprocess.Popen(['explorer', '/select,', fp])
+                        else:
+                            subprocess.Popen(['explorer', fp])
+                    elif sys.platform == 'darwin':
+                        subprocess.Popen(['open', '-R', fp] if select_file else ['open', fp],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                         start_new_session=True)
+                    else:
+                        subprocess.Popen(['xdg-open', os.path.dirname(fp) if select_file else fp],
+                                         env=_gui_session_env(), stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, start_new_session=True)
+                except OSError as e:
+                    self.send_error_json("Reveal failed: %s" % str(e), 500)
+                    return
+                self.send_json_response({'success': True})
                 return
 
             # 任务附件上传（FR-06）：POST /api/attachments/upload?taskId=xxx&name=<urlencoded>

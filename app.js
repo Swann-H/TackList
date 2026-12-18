@@ -2789,7 +2789,11 @@ function _applyFontName(font) {
     const applyAndSave = () => {
         applyFontFamily();
         saveData();
-        showToast(font ? '已切换字体：' + font : '已恢复系统默认字体', 'success', 'short');
+        if (font) {
+            showToast(font, 'success', 'short', { line1: '已切换字体' });
+        } else {
+            showToast('已恢复系统默认字体', 'success', 'short');
+        }
         _updateClearFontButton();
     };
     // Google 字体需先加载样式表再应用
@@ -2850,7 +2854,7 @@ function handleFontFileUpload(event) {
             if (inputEl) inputEl.value = fontName;
             _updateClearFontButton();
 
-            showToast('已应用上传的字体：' + baseName, 'success');
+            showToast(baseName, 'success', null, { line1: '已应用上传的字体' });
         });
     };
     reader.onerror = function() {
@@ -2919,7 +2923,7 @@ function clearUploadedFont() {
     if (inputEl) inputEl.value = settings.fontFamily || '';
     _updateClearFontButton();
 
-    showToast('已移除上传的字体：' + oldName, 'info', 'short');
+    showToast(oldName, 'info', 'short', { line1: '已移除上传的字体' });
 }
 
 function _updateClearFontButton() {

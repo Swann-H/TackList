@@ -345,6 +345,7 @@ function createTaskFromTemplate(tpl, options) {
         waitingForIds: [],
         subtasks: [],
         progress: 0,
+        progressSource: 'manual',
         templateId: tpl.id
     };
 
@@ -376,9 +377,11 @@ function createTaskFromTemplate(tpl, options) {
         const timeSensitive = !!task.repeat || reminders.length > 0;
         const hasClock = !!(task.startTime && !task.isAllDay);
         if (timeSensitive && !hasClock) {
-            showToast('已创建「' + task.title + '」；模板含提醒/重复，设置具体时间后生效', 'warning');
+            // 双行 + 小字：第1行「已从模板创建 · CAUTION」，第2行任务标题，附加说明降为第 3 行小字
+            showToast(task.title || '新任务', 'warning', null,
+                { line1: '已从模板创建', note: '模板含提醒/重复，设置具体时间后生效' });
         } else {
-            showToast('已从模板创建「' + task.title + '」', 'success');
+            showToast(task.title || '新任务', 'success', null, { line1: '已从模板创建' });
         }
     }
     return task;

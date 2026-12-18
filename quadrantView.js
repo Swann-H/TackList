@@ -433,7 +433,7 @@ function quadrantCompactTaskHtml(task, key, cfg) {
             ${renderFocusButton(task.id, cfg.showFocusButton !== false)}
             <div class="flex items-center gap-2 flex-shrink-0 text-xs text-theme-primary whitespace-nowrap">
                 ${tagCapsules}
-                ${progress > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-flag text-accent-light"></i>${progress}%</span>` : ''}
+                ${renderTaskProgressBadge(progress, { iconClass: 'text-accent-light' })}
                 ${focusMinutes > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-stopwatch text-red-400"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
                 ${listName ? `<span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background-color: ${listColor}"></span>${listName}</span>` : ''}
                 ${typeof renderRecurringTaskBadge === 'function' ? renderRecurringTaskBadge(task) : ''}
@@ -612,7 +612,7 @@ function renderQuadrantView(container) {
                                         ${list ? `<span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background-color: ${listColor}"></span>${list.name}</span>` : ''}
                                         ${renderTagCapsules(task, 'auto', 'right')}
                                         ${focusMinutes > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-stopwatch text-red-500"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
-                                        ${task.progress && task.progress > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-flag text-accent"></i>${task.progress}%</span>` : ''}
+                                        ${renderTaskProgressBadge(task.progress, { iconClass: 'text-accent' })}
                                         ${stagLevel > 0 && key === 'important-not-urgent' ? `<span class="flex items-center gap-1 ${QUADRANT_STAGNATION_COLORS[stagLevel]}"><i class="fas fa-hourglass-half"></i>逾期${stagnationDays}天</span>` : ''}
                                     </div>
                                     <div class="font-medium ${task.completed ? 'text-theme-muted' : 'text-theme-primary'} flex items-center">
@@ -791,7 +791,7 @@ function promoteStagnantTask(taskId) {
         touchTask(task); // 问题 1：优先级变更
         saveData();
         renderView();
-        showToast(buildTaskToastMessage(task), 'success');
+        showToast(buildTaskToastMessage(task), 'success', null, { line1: '添加任务成功' });
     }
 }
 

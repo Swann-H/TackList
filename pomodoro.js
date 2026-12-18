@@ -3403,7 +3403,8 @@ function acceptBoringThing(thingId) {
             createdAt: new Date().toISOString(),
             mode: 'text',
             subtasks: [],
-            progress: 0
+            progress: 0,
+            progressSource: 'manual'
         });
         // 使用立即保存（不走节流），确保数据在 refreshDataFromServer 之前已同步到服务器
         saveDataImmediate();

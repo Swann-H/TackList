@@ -3557,6 +3557,101 @@
             overflow-y: auto;
             overscroll-behavior: contain;
         }
+        /* 非图片附件卡：整行横卡。左侧「图标 + 文件名」为打开入口（可预览类型新标签页打开，
+           否则打开所在文件夹），右侧模板管理页同款 32px 图标钮：
+           复制文件名 / 打开所在文件夹 / 下载 / 删除（两击变红确认，模板页同款）。 */
+        .att-file-card {
+            grid-column: 1 / -1;
+            display: flex;
+            align-items: center;
+            height: 64px;
+        }
+        .att-file-open {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex: 1;
+            min-width: 0;
+            height: 100%;
+            padding: 0 0 0 8px;
+            text-align: left;
+            color: var(--text-muted);
+        }
+        .att-file-open:hover .att-file-name { text-decoration: underline dotted var(--text-muted); }
+        .att-file-open > i { flex: 0 0 auto; }
+        .att-file-body { flex: 1; min-width: 0; }
+        .att-file-name {
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            font-size: 12px;
+            line-height: 1.3;
+            color: var(--text-primary);
+        }
+        .att-file-size {
+            font-size: 10px;
+            line-height: 1.3;
+            color: var(--text-muted);
+        }
+        .att-file-actions {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            flex: 0 0 auto;
+            padding-right: 6px;
+        }
+        .att-action-btn {
+            width: 32px;
+            height: 32px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 auto;
+            border-radius: 6px;
+            color: var(--text-muted);
+            text-decoration: none;
+            transition: color 0.15s;
+        }
+        .att-action-btn:hover { color: var(--text-primary); }
+        .att-action-del:hover { color: #ef4444; }
+        .att-action-del.is-confirming,
+        .att-action-del.is-confirming:hover { color: #ef4444; }
+        .att-copied,
+        .att-copied:hover { color: #22c55e; }
+        /* 图片卡 hover 移除钮的两击确认态：红色常显 */
+        .att-img-del-confirm {
+            background: #ef4444 !important;
+            opacity: 1 !important;
+        }
+        /* 附件预览浮层底部操作条：文件名区在上（完整名两行内换行，超长省略 + title）、
+           按钮行在下，与非图片文件卡右侧按钮同款同功能（.att-action-btn 图标钮）。
+           ⚠️ 纯 CSS 不走 Tailwind 工具类：离线版本地 JIT，关键样式不能依赖工具类收录。 */
+        .att-file-panel {
+            width: 100%;
+            box-sizing: border-box;
+            background: var(--bg-secondary, #fff);
+            border: 1px solid var(--border-color, #e5e7eb);
+            border-radius: 10px;
+            padding: 10px 12px;
+        }
+        .att-file-panel-name {
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            font-size: 12px;
+            line-height: 1.5;
+            color: var(--text-primary);
+            word-break: break-all;
+        }
+        .att-file-panel-size { font-size: 10px; color: var(--text-muted); }
+        .att-file-panel-actions {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            margin-top: 6px;
+        }
         .detail-attachment-trigger {
             flex: 0 0 auto;
             display: inline-flex;
@@ -3574,6 +3669,18 @@
         .detail-attachment-trigger:hover { color: var(--text-primary); }
         .detail-attachment-trigger .att-count { color: var(--text-muted); }
         .detail-attachment-trigger .att-chevron { font-size: 10px; }
+        /* 「打开所在文件夹」图标：位于「附件 (N)」计数右侧、折叠 chevron 左侧；
+           点击只开目录不折叠（onDetailAttachmentTrigger 分流），hover 提亮 */
+        .detail-attachment-trigger .att-open-folder {
+            font-size: 11px;
+            padding: 2px 3px;
+            margin-right: 1px;
+            border-radius: 4px;
+            cursor: pointer;
+            color: var(--text-muted);
+            transition: color 0.15s;
+        }
+        .detail-attachment-trigger .att-open-folder:hover { color: var(--text-primary); }
         /* 放不下时按钮独占标签行上方的整行，标签随后右对齐 */
         #detail-tags-display.att-trigger-above #detail-attachment-trigger {
             flex: 0 0 100%;
@@ -4724,19 +4831,7 @@
         }
         /* 年份导航工具条：透明 + 边框，配合毛玻璃通透 */
         .holiday-toolbar { background: transparent; border: 1px solid var(--border-color, #e5e7eb); }
-        /* 工作日模式（节假日设置页）：下拉框 / 星期与大小周胶囊 / 周期数字与日期输入 */
-        .workday-mode-select {
-            appearance: none; -webkit-appearance: none;
-            padding: 6px 28px 6px 12px; border-radius: 8px;
-            border: 1px solid var(--border-color, #e5e7eb);
-            background-color: var(--bg-secondary, #ffffff);
-            color: var(--text-primary, #111827);
-            font-size: 13px; cursor: pointer; transition: border-color .15s ease;
-            background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%239ca3af' stroke-width='1.5' stroke-linecap='round'/></svg>");
-            background-repeat: no-repeat; background-position: right 10px center;
-        }
-        .workday-mode-select:hover { border-color: var(--accent-color, #3b82f6); }
-        .workday-mode-select:focus { outline: none; border-color: var(--accent-color, #3b82f6); }
+        /* 工作日模式（节假日设置页）：分段控件（复用 .seg）/ 星期与大小周胶囊 / 周期数字与日期输入 */
         #workday-sub-settings { display: flex; flex-direction: column; gap: 8px; }
         .workday-sub-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
         .workday-sub-label { font-size: 12px; color: var(--text-secondary, #6b7280); flex-shrink: 0; }
@@ -4768,7 +4863,6 @@
         .workday-date-input { color-scheme: light; }
         [data-theme="dark"] .workday-date-input { color-scheme: dark; }
         @media (max-width: 768px) {
-            .workday-mode-select { padding: 5px 26px 5px 10px; font-size: 12px; }
             .workday-pill { min-width: 32px; height: 30px; }
             .workday-num-input, .workday-date-input { height: 30px; }
         }
@@ -6318,7 +6412,7 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                         <span id="focus-duration-text" data-page-node-id="Gr80j8l7JKba4XtAIXu2AY">0m</span>
                     </div>
                     <div class="flex items-center justify-end gap-1 flex-1 text-theme-secondary" data-page-node-id="9BYNhEbdYtRdRA1PU762AV">
-                        <i class="fas fa-flag mr-1" data-page-node-id="EsI2OXTi8JS8a653xaDEJs"></i>
+                        <i id="detail-progress-ring" class="mr-1 flex items-center text-accent" data-page-node-id="EsI2OXTi8JS8a653xaDEJs"></i>
                         <span id="progress-text" data-page-node-id="gHGx8KcAucCjrDRJW60MtV">0%</span>
                     </div>
                 </div>
@@ -7553,14 +7647,9 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                 <i class="fas fa-calendar-alt" data-page-node-id="jxgXbHyb3DO6L0VhlxgjKn"></i>设置节假日与调休
                             </button>
 
-                            <div class="flex items-center justify-between">
+                            <div class="flex items-center justify-between gap-3">
                                 <label class="text-sm font-medium text-theme-primary">工作日模式</label>
-                                <select id="workday-mode-select" class="workday-mode-select flex-shrink-0" onchange="onWorkdayModeChange(this.value)" title="工作日模式">
-                                    <option value="double">双休</option>
-                                    <option value="single">单休</option>
-                                    <option value="alternating">大小周</option>
-                                    <option value="custom">自定义周期</option>
-                                </select>
+                                <input type="hidden" id="workday-mode-select" value="double" onchange="onWorkdayModeChange(this.value)"><div class="seg" data-seg-for="workday-mode-select"><button type="button" data-value="double">双休</button><button type="button" data-value="single">单休</button><button type="button" data-value="alternating">大小周</button><button type="button" data-value="custom">自定义周期</button></div>
                             </div>
                             <div id="workday-sub-settings"></div>
                         </div>
@@ -7906,6 +7995,7 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
     <script src="taskTemplates.js"></script>
     <script src="attachments.js"></script>
     <script src="markdown.js"></script>
+    <script src="markdownFormat.js"></script>
     <script src="pomodoro.js"></script>
     <script src="taskExport.js"></script>
     <script src="commandPalette.js"></script>
@@ -7927,6 +8017,18 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
         #people-mention-picker { position: fixed; z-index: 45; width: 260px; max-height: 280px; overflow-y: auto; }
         .people-picker-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
         .people-picker-item:hover, .people-picker-item.people-picker-active { background: var(--accent-bg, rgba(59, 130, 246, .12)); }
+        .people-picker-hint { position: sticky; bottom: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 5px 10px 3px; margin-top: 4px; border-top: 1px solid var(--border-color); background: var(--bg-secondary); font-size: 10px; color: var(--text-muted); }
+        .people-picker-hint span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+        .people-picker-hint kbd { padding: 1px 4px; border-radius: 4px; background: var(--bg-tertiary); border: 1px solid var(--border-color); font-family: inherit; font-size: 10px; color: var(--text-secondary); }
+        /* / 命令提示框：与 @ 候选同层（z-45），挂 body 下 fixed 定位 */
+        #slash-command-picker { position: fixed; z-index: 45; width: 240px; max-width: calc(100vw - 16px); max-height: min(320px, 50vh); overflow-y: auto; }
+        .slash-cmd-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+        .slash-cmd-item:hover, .slash-cmd-item.slash-cmd-active { background: var(--bg-tertiary); }
+        .slash-cmd-icon { flex: 0 0 18px; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; color: var(--text-secondary); }
+        .slash-cmd-icon .slash-h-glyph { display: inline-flex; align-items: baseline; font-size: 13px; font-weight: 600; line-height: 1; }
+        .slash-cmd-icon .slash-h-glyph sub { position: relative; top: 2px; margin-left: 0.5px; font-size: 9px; font-weight: 500; line-height: 1; vertical-align: baseline; }
+        .slash-cmd-label { flex: 1 1 auto; min-width: 0; font-size: 14px; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .slash-cmd-divider { height: 1px; margin: 4px; background: var(--border-color); }
         #person-card { position: fixed; z-index: 45; width: 300px; max-width: calc(100vw - 16px); max-height: 70vh; overflow-y: auto; }
         /* 人员管理页：与倒计时管理同款的虚线卡片网格（参照 .cd-grid / .holiday-countdown-box） */
         /* 联系人滚动区：始终预留滚动条槽位，保证卡片与页底使用说明右缘对齐 */
@@ -8293,6 +8395,7 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
         .people-index-letter.has:active { transform: scale(1.35); }
     </style>
     <div id="people-mention-picker" class="hidden bg-theme-secondary border border-theme rounded-xl shadow-xl py-1.5 px-1.5" data-page-node-id="peopleMentionPicker"></div>
+    <div id="slash-command-picker" class="hidden bg-theme-secondary border border-theme rounded-xl shadow-xl py-1.5 px-1.5" role="listbox" aria-label="命令"></div>
     <div id="person-card" class="hidden bg-theme-secondary border border-theme rounded-xl shadow-xl p-4" data-page-node-id="personCard"></div>
 
     <!-- 过滤器配置：右侧滑出面板（复用统一视图配置框架 _registerViewConfig） -->
@@ -8348,6 +8451,7 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
         </div>
     </aside>
     <script src="people.js"></script>
+    <script src="slashCommand.js"></script>
 
     <!-- 看板视图配置：右侧滑出面板 -->
     <aside id="kanbanConfigPanel" class="fixed top-0 right-0 h-screen w-96 max-w-[92vw] bg-theme-secondary border-l border-theme shadow-none z-40 flex flex-col translate-x-full" style="transition: transform 0.3s ease;" data-page-node-id="SvuPQq2gBaHwlhMTW3kzCg">

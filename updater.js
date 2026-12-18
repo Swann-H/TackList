@@ -184,7 +184,7 @@
                     _renderUpdateNotes();
                     _setApplyVisible(true);
                     if (userInitiated && typeof showToast === 'function') {
-                        showToast('发现新版本 v' + data.latest, 'info');
+                        showToast('v' + data.latest, 'info', null, { line1: '发现新版本' });
                     }
                 } else {
                     _setBadge('已是最新', 'muted');
@@ -192,7 +192,7 @@
                     _setApplyVisible(false);
                     _setPanelVisible(false);
                     if (userInitiated && typeof showToast === 'function') {
-                        showToast('已是最新版本 v' + data.current, 'success');
+                        showToast('v' + data.current, 'success', null, { line1: '已是最新版本' });
                     }
                 }
             })
