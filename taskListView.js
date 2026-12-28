@@ -1349,6 +1349,64 @@ function refreshTaskListItemForToggle(taskId) {
 }
 
 /**
+ * 方案二：详情自动保存后的单行刷新（2026-12-28）。
+ * 仅当本次变更字段全部属于「行内显示白名单」且分组/排序/筛选归属判定不受影响时，
+ * 只替换该任务行的 DOM（buildTaskListItemHtml 重建），不整板 renderView
+ * —— 避免 Tailwind JIT MutationObserver 的全文档重扫与虚拟滚动窗口重算。
+ * 返回 true 表示无需/已完成整板渲染（含「行不在可见 DOM，窗口重填时自然取新值」）；
+ * 返回 false 表示需调用方回退 renderView 整板重建。
+ * 与 refreshTaskListItemForToggle 的差异：后者面向「完成态切换」（completed 变化必然
+ * 影响分组桶与置底段），本函数面向 completed/startTime 等归属字段均未变化的窄场景，
+ * 因此时间窗筛选视图（今天/最近7天）与合入模式（separateCompleted=false）也可安全补丁。
+ */
+function refreshTaskListItemForDetailSave(taskId, changedFields) {
+    if (currentView !== 'task' || currentListId === '__archived__') return false;
+    if (!_taskListVirtualState) return false;
+    const task = tasks.find(t => t.id === taskId);
+    if (!task || task._projected || (task.repeat && task.repeat.type)) return false;
+    // 批量选择下行 onclick 语义与选中三态同步都换轨，窄场景补丁易漏 .batch-selected，保守回退
+    if (typeof isBatchSelectActive === 'function' && isBatchSelectActive()) return false;
+
+    // 字段白名单：行内显示字段。分组/排序/筛选归属字段（startTime/endTime/isAllDay/completed/
+    // listId/groupId/important/urgent/repeat/mode/peopleIds）一律回退全量渲染。
+    const ROW_ONLY = { title: 1, notes: 1, description: 1, reminders: 1, reminder: 1, progress: 1 };
+    if (!Array.isArray(changedFields) || !changedFields.length
+        || changedFields.some(f => !ROW_ONLY[f])) return false;
+
+    const cfg = getTaskViewConfig();
+    // touchTask 每次真实变更都打 modifiedAt（tasks.js touchTask）→ modifiedTime 排序下顺序必变；
+    // title 排序下改标题 → 顺序必变。其余排序键（time/createdTime/tag/priority）读取的字段均不在白名单。
+    if (cfg.sortBy === 'modifiedTime' || cfg.sortBy === 'title') return false;
+    // peopleIds 由 notes/description 派生（已在变更时单独记入 changedFields 并被白名单拒绝）；
+    // 此处兜底：相关筛选活跃时正文编辑一律回退，防派生标记（等待筛选等）在窗口重填时才生效
+    if ((changedFields.indexOf('notes') !== -1 || changedFields.indexOf('description') !== -1)
+        && (currentPersonId || currentWaitingFilter || currentFilterId)) return false;
+
+    // 行不在可见 DOM（懒加载未填充/窗口已释放）：分组归属未变，窗口重填时按任务对象现值渲染，
+    // 无需补丁也无需整板重建
+    const itemEl = _taskListVirtualState.container.querySelector(`.task-list-item[data-task-id="${taskId}"]`);
+    if (!itemEl) return true;
+
+    // 双保险：分组归属理论上未变（白名单已排除归属字段），不一致则失效缓存并回退全量
+    const parentContent = itemEl.closest('[data-task-group-content]');
+    if (!parentContent) return false;
+    if (parentContent.dataset.groupKey !== getTaskListGroup(task)) {
+        invalidateTaskListGroupsCache();
+        return false;
+    }
+
+    const newHtml = buildTaskListItemHtml(task, _taskListVirtualState.useShortTime, { taskList: true });
+    const tmp = document.createElement('div');
+    tmp.innerHTML = newHtml;
+    const newItem = tmp.firstElementChild;
+    if (newItem && itemEl.parentNode) {
+        itemEl.parentNode.replaceChild(newItem, itemEl);
+        return true;
+    }
+    return false;
+}
+
+/**
  * 勾选完成 / 取消完成后的「增量刷新」（不整页重建）。
  * 只在任务视图可用；跨分组移动、已完成段截断、分组计数、查看更多按钮都由分组数据统一重算，
  * 再强制同步一次窗口（每个分组只重绘数十行）。不满足条件时返回 false，由调用方回退 renderView。

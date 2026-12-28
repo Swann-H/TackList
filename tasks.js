@@ -3813,9 +3813,11 @@ function applyDetailInputsToTask(task, options = {}) {
     // 历史数据的可选字段可能缺失或为 null（groupId / reminders / endTime / description 等），
     // 必须先把任务侧值与表单侧默认值归一化到同一语义再比较，否则「未编辑直接换看」会被误判为有修改。
     const _cf = options.changeFlag;
-    const _setIf = (cond, apply) => { if (cond) { apply(); if (_cf) _cf.changed = true; } };
+    // fields：变更字段名清单（方案二单行 patch 的白名单判定依据；_cf.fields 缺省时只记 changed）
+    const _markChanged = (name) => { if (_cf) { _cf.changed = true; if (_cf.fields && name) _cf.fields.push(name); } };
+    const _setIf = (cond, apply, name) => { if (cond) { apply(); _markChanged(name); } };
     if (!_isExtTask) {
-        if (newTitle !== undefined) _setIf((task.title || '') !== newTitle, () => { task.title = newTitle; });
+        if (newTitle !== undefined) _setIf((task.title || '') !== newTitle, () => { task.title = newTitle; }, 'title');
         if (notes !== undefined) {
             const _notesChanged = (task.notes || '') !== notes;
             // 文本模式：待办统计发生变化时，仅当来源仍为 'todo' 才重算；
@@ -3826,13 +3828,13 @@ function applyDetailInputsToTask(task, options = {}) {
                 const _newStats = mdCountTaskList(notes);
                 if (_oldStats.total !== _newStats.total || _oldStats.done !== _newStats.done) {
                     if (task.progressSource === 'todo' && syncTextModeTodoProgress(task, notes)) {
-                        if (_cf) _cf.changed = true;
+                        _markChanged('progress');
                     }
                 }
             }
-            _setIf(_notesChanged, () => { task.notes = notes; });
+            _setIf(_notesChanged, () => { task.notes = notes; }, 'notes');
         }
-        _setIf(JSON.stringify(task.repeat || null) !== JSON.stringify(repeat || null), () => { task.repeat = repeat; });
+        _setIf(JSON.stringify(task.repeat || null) !== JSON.stringify(repeat || null), () => { task.repeat = repeat; }, 'repeat');
 
         // 时间按面板显示的「日期 + 时:分」比较，而非 ISO 瞬时值：历史全天任务可能存成
         // UTC 午夜或本地午夜（同一显示日期对应不同 ISO），直接比 ISO 会让每次换看都误判为修改。
@@ -3851,7 +3853,7 @@ function applyDetailInputsToTask(task, options = {}) {
                 delete task.startTime;
                 task.isAllDay = false;
             }
-            if (_cf) _cf.changed = true;
+            _markChanged('startTime');
             // 手动修改时间后，顺延保留的原始时间失效
             if (task._originalStartTime !== undefined) delete task._originalStartTime;
         }
@@ -3863,14 +3865,14 @@ function applyDetailInputsToTask(task, options = {}) {
         if (!endUnchanged) {
             if (newEndTime) task.endTime = newEndTime;
             else delete task.endTime;
-            if (_cf) _cf.changed = true;
+            _markChanged('endTime');
         }
     }
-    _setIf((task.mode || 'text') !== mode, () => { task.mode = mode; });
-    if (description !== undefined) _setIf((task.description || '') !== description, () => { task.description = description; });
+    _setIf((task.mode || 'text') !== mode, () => { task.mode = mode; }, 'mode');
+    if (description !== undefined) _setIf((task.description || '') !== description, () => { task.description = description; }, 'description');
     // 人员功能：peopleIds 是派生缓存，正文（notes/description 按模式）写入后统一重算
-    if (typeof recomputeTaskPeopleIds === 'function' && recomputeTaskPeopleIds(task) && _cf) _cf.changed = true;
-    _setIf((task.listId || 'default') !== listId, () => { task.listId = listId; });
+    if (typeof recomputeTaskPeopleIds === 'function' && recomputeTaskPeopleIds(task)) _markChanged('peopleIds');
+    _setIf((task.listId || 'default') !== listId, () => { task.listId = listId; }, 'listId');
     // FR-01：改清单入撤销栈（kind='moveList'，只还原 listId）
     if (!_isExtTask && _prevListId !== task.listId && typeof pushUndoEntry === 'function') {
         const _movedTask = task;
@@ -3880,18 +3882,18 @@ function applyDetailInputsToTask(task, options = {}) {
             undo: function () { _movedTask.listId = _prevListId; }
         });
     }
-    _setIf((task.groupId || null) !== groupId, () => { task.groupId = groupId; });
-    _setIf(!!task.important !== important, () => { task.important = important; });
-    _setIf(!!task.urgent !== urgent, () => { task.urgent = urgent; });
+    _setIf((task.groupId || null) !== groupId, () => { task.groupId = groupId; }, 'groupId');
+    _setIf(!!task.important !== important, () => { task.important = important; }, 'important');
+    _setIf(!!task.urgent !== urgent, () => { task.urgent = urgent; }, 'urgent');
     // 提前提醒：外部日历任务强制清空（附录 A-5）；旧字段 reminder 作为兼容镜像双写。
     // 旧数据只有 reminder 没有 reminders 数组时，getAdvanceMinutes 会回退读取，
     // 这里同样按回退结果比较，避免仅因字段缺失就判定为修改。
     const newReminders = _isExtTask ? [] : reminders;
     const curReminders = normalizeReminderMinutes(getAdvanceMinutes(task));
     _setIf(JSON.stringify(curReminders) !== JSON.stringify(newReminders),
-        () => { task.reminders = newReminders; });
+        () => { task.reminders = newReminders; }, 'reminders');
     const newReminderMirror = newReminders.length ? Math.max(...newReminders) : 0;
-    _setIf((task.reminder || 0) !== newReminderMirror, () => { task.reminder = newReminderMirror; });
+    _setIf((task.reminder || 0) !== newReminderMirror, () => { task.reminder = newReminderMirror; }, 'reminder');
     // 内容发生真实变化时打修改时间戳（问题 1）
     if (_cf && _cf.changed) touchTask(task);
     return true;
@@ -3909,7 +3911,7 @@ function saveTaskDetail() {
 
     // 面板即将关闭：空标题兜底生成「未命名任务」
     // 变更检测：无修改时跳过保存与重渲染，仅执行关闭流程
-    const changeFlag = { changed: false };
+    const changeFlag = { changed: false, fields: [] };
     if (!applyDetailInputsToTask(task, { fallbackTitle: true, changeFlag })) return false;
 
     if (changeFlag.changed) {
@@ -5056,7 +5058,8 @@ function saveTaskDetailWithoutClose(deferRenders, opts) {
 
     // 面板保持打开：空标题跳过不写（用户可能继续输入）
     // 变更检测：无任何修改的换看任务跳过保存与重渲染（整板重建会打断在途动画/滚动位置，也是无谓开销）
-    const changeFlag = { changed: false };
+    // fields：变更字段清单，供方案二单行 patch 判定（行内显示字段 → 只重建该行 DOM）
+    const changeFlag = { changed: false, fields: [] };
     if (!applyDetailInputsToTask(task, { fallbackTitle: false, changeFlag })) return;
     if (!changeFlag.changed) return;
 
@@ -5071,7 +5074,12 @@ function saveTaskDetailWithoutClose(deferRenders, opts) {
         if (typeof renderTags === 'function') _wmDeferredRenders.push(renderTags);
         if (typeof renderLists === 'function') _wmDeferredRenders.push(renderLists);
     } else if (opts && opts.throttleRender) {
-        _scheduleDetailThrottledRenders();
+        _scheduleDetailThrottledRenders(currentDetailTaskId, changeFlag.fields);
+    } else if (refreshTaskListItemForDetailSave(currentDetailTaskId, changeFlag.fields)) {
+        // 方案二：仅行内显示字段变更且分组/排序/筛选归属未变 → 只替换该行 DOM，
+        // 不整板重建（Tailwind JIT 全文档重扫随之避免）；侧边栏清单/标签计数不受这些字段影响，仍照常刷新
+        if (typeof renderTags === 'function') renderTags();
+        if (typeof renderLists === 'function') renderLists();
     } else {
         _cancelDetailThrottledRenders();
         renderView();
@@ -6823,28 +6831,46 @@ function _wmRunDeferredRenders() {
     }
 }
 
-/* ---------- 方案一：详情输入自动保存的渲染节流（2026-12-28） ----------
+/* ---------- 方案一/二：详情自动保存的渲染节流 + 单行补丁（2026-12-28） ----------
  * 输入型自动保存（scheduleWriteModeAutoSave 计时器）每 500ms 落盘一次，但不再立即
- * renderView 整板重建；只置脏并按 2s 尾随节流合帧渲染。收益：连续输入时 Tailwind JIT
- * MutationObserver 的全文档 querySelectorAll('[class]') 重扫从「每次停顿」降到
- * 「每 2s 至多一次」（week/month 视图 6~7 万节点时单次 500ms+）。
+ * renderView 整板重建；只累积置脏任务与变更字段，按 2s 尾随节流合帧处理：
+ * flush 时若累积字段全部属于行内显示白名单（见 refreshTaskListItemForDetailSave），
+ * 只逐任务替换行 DOM（方案二）；否则回退 renderView 整板重建（方案一兜底）。
+ * 收益：连续输入时 Tailwind JIT MutationObserver 的全文档 querySelectorAll('[class]') 重扫从
+ * 「每次停顿」降到「每 2s 至多一次」，白名单场景进一步降为「每 2s 一次单行替换」
+ * （week/month 视图 6~7 万节点时单次整板重建 500ms+）。
  * 数据安全不受影响：saveData() 仍按 500ms 原节奏落盘。
- * 置脏清零点（全走 _cancelDetailThrottledRenders）：① 节流到期渲染自身；
- * ② 离散操作的立即渲染分支（日期选择器等，渲染已覆盖置脏内容）；
+ * 置脏清零点（全走 _cancelDetailThrottledRenders）：① 节流到期 flush 自身；
+ * ② 离散操作的立即渲染/补丁分支（渲染已覆盖置脏内容）；
  * ③ 退出动画推迟渲染批次 _wmRunDeferredRenders。面板关闭路径经由 flushWriteModeAutoSave
  * 必落入 ② 或 ③，最后一批编辑不会被节流吞掉。 */
 const DETAIL_RENDER_THROTTLE_MS = 2000;
 let _detailRendersDirty = false;
 let _detailRenderThrottleTimer = null;
+let _detailRendersTaskIds = [];
+let _detailRendersFields = [];
 
-function _scheduleDetailThrottledRenders() {
+function _scheduleDetailThrottledRenders(taskId, fields) {
     _detailRendersDirty = true;
+    if (taskId && _detailRendersTaskIds.indexOf(taskId) === -1) _detailRendersTaskIds.push(taskId);
+    (fields || []).forEach(function (f) {
+        if (_detailRendersFields.indexOf(f) === -1) _detailRendersFields.push(f);
+    });
     if (_detailRenderThrottleTimer) return;
     _detailRenderThrottleTimer = setTimeout(function () {
         _detailRenderThrottleTimer = null;
         if (!_detailRendersDirty) return;
         _detailRendersDirty = false;
-        renderView();
+        const ids = _detailRendersTaskIds; _detailRendersTaskIds = [];
+        const flds = _detailRendersFields; _detailRendersFields = [];
+        // 白名单场景逐任务单行补丁；任一任务不满足条件即回退整板重建
+        let handled = !!(ids.length && typeof refreshTaskListItemForDetailSave === 'function');
+        if (handled) {
+            for (let i = 0; i < ids.length; i++) {
+                if (!refreshTaskListItemForDetailSave(ids[i], flds)) { handled = false; break; }
+            }
+        }
+        if (!handled) renderView();
         if (typeof renderTags === 'function') renderTags();
         if (typeof renderLists === 'function') renderLists();
     }, DETAIL_RENDER_THROTTLE_MS);
@@ -6852,6 +6878,8 @@ function _scheduleDetailThrottledRenders() {
 
 function _cancelDetailThrottledRenders() {
     _detailRendersDirty = false;
+    _detailRendersTaskIds = [];
+    _detailRendersFields = [];
     if (_detailRenderThrottleTimer) {
         clearTimeout(_detailRenderThrottleTimer);
         _detailRenderThrottleTimer = null;
