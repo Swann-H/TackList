@@ -537,7 +537,16 @@ function setPomodoroRightMode(mode, opts) {
 
 /** 左栏底部「切换圆钮」点击入口。 */
 function togglePomodoroRightMode() {
-    setPomodoroRightMode(_pomodoroRightMode === 'detail' ? 'overview' : 'detail');
+    const next = _pomodoroRightMode === 'detail' ? 'overview' : 'detail';
+    setPomodoroRightMode(next);
+    // 右栏收起态下点圆钮：无论切到详情还是概况，都要先展开右栏再展示目标内容。
+    // setPomodoroRightMode 只在 detail 方向自动展开；overview 方向在此补齐，
+    // 否则收起态（含全屏默认收起）下点「专注概况」按钮看不到任何变化。
+    const rightPanel = document.getElementById('pomodoro-right-panel');
+    if (rightPanel && rightPanel.classList.contains('hidden')
+        && typeof togglePomodoroRightPanel === 'function') {
+        togglePomodoroRightPanel();
+    }
 }
 
 /**

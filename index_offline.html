@@ -5499,6 +5499,8 @@ padding-bottom: 0 !important;
 #pomodoro-right-panel.mobile-overview-collapsed #pomodoro-history { display: none !important; }
 /* 移动端用面板内把手收起/展开，隐藏原左栏收起按钮（其会整体隐藏右栏） */
 #pomodoro-toggle-panel-btn { display: none !important; }
+/* 全屏时右下角必须保留「收起/展开概况」按钮（与专注概况切换、全屏 组成三按钮） */
+#pomodoro-page:fullscreen #pomodoro-toggle-panel-btn { display: inline-block !important; }
 #pomodoro-circle { width: min(62vw, 260px) !important; height: min(62vw, 260px) !important; }
             /* 圆环与下方按钮区的间距收紧（按钮区绝对定位于圆环下方） */
             #pomodoro-buttons { margin-top: 16px !important; }
@@ -7855,32 +7857,41 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
     </div>
 
     <script>
-    function togglePomodoroRightPanel() {
+    // 进入全屏前的右栏收起状态（退出全屏时按此恢复；null = 未记录）
+    let _pomodoroPreFullscreenCollapsed = null;
+
+    /** 同步右栏收起/展开状态：只切 class 与按钮图标/文案，不碰过渡与动画。 */
+    function _setPomodoroRightPanelCollapsed(collapsed) {
         const rightPanel = document.getElementById('pomodoro-right-panel');
         const leftPanel = document.getElementById('pomodoro-left-panel');
         const toggleBtn = document.getElementById('pomodoro-toggle-panel-btn');
         const toggleIcon = document.getElementById('pomodoro-toggle-panel-icon');
         if (!rightPanel || !leftPanel) return;
+        rightPanel.classList.toggle('hidden', collapsed);
+        leftPanel.classList.toggle('flex-1', collapsed);
+        leftPanel.classList.toggle('flex-[7]', !collapsed);
+        if (toggleBtn) toggleBtn.title = collapsed ? '展开概况' : '收起概况';
+        if (toggleIcon) toggleIcon.className = collapsed ? 'fas fa-angles-left text-xl' : 'fas fa-angles-right text-xl';
+    }
+
+    /** 同步全屏按钮的图标与提示文案。 */
+    function _syncPomodoroFullscreenBtn(isFullscreen) {
+        const btn = document.getElementById('pomodoro-fullscreen-btn');
+        if (!btn) return;
+        btn.title = isFullscreen ? '退出全屏' : '全屏';
+        const icon = btn.querySelector('i');
+        if (icon) icon.className = isFullscreen ? 'fas fa-compress text-xl' : 'fas fa-expand text-xl';
+    }
+
+    function togglePomodoroRightPanel() {
+        const rightPanel = document.getElementById('pomodoro-right-panel');
+        const leftPanel = document.getElementById('pomodoro-left-panel');
+        if (!rightPanel || !leftPanel) return;
 
         // 临时禁用过渡，避免过渡期间读取中间宽度导致粒子偏移
         leftPanel.style.transition = 'none';
-
-        if (rightPanel.classList.contains('hidden')) {
-            // 展开
-            rightPanel.classList.remove('hidden');
-            leftPanel.classList.remove('flex-1');
-            leftPanel.classList.add('flex-[7]');
-            toggleBtn.title = '收起概况';
-            if (toggleIcon) toggleIcon.className = 'fas fa-angles-right text-xl';
-        } else {
-            // 收起
-            rightPanel.classList.add('hidden');
-            leftPanel.classList.remove('flex-[7]');
-            leftPanel.classList.add('flex-1');
-            toggleBtn.title = '展开概况';
-            if (toggleIcon) toggleIcon.className = 'fas fa-angles-left text-xl';
-        }
-
+        // 当前可见 → 收起；当前隐藏 → 展开
+        _setPomodoroRightPanelCollapsed(!rightPanel.classList.contains('hidden'));
         // 强制同步布局重计算，确保宽度瞬间跳到最终值
         void leftPanel.offsetWidth;
         // 恢复过渡
@@ -7894,28 +7905,27 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
         const pomodoroPage = document.getElementById('pomodoro-page');
         if (!document.fullscreenElement) {
             pomodoroPage.requestFullscreen().then(() => {
-                // 全屏后只显示左栏动画渐变部分，隐藏右栏
+                // 记录进入全屏前的右栏状态，退出时原样恢复
                 const rightPanel = document.getElementById('pomodoro-right-panel');
-                if (rightPanel) rightPanel.classList.add('hidden');
-                // 左栏占满全宽
+                _pomodoroPreFullscreenCollapsed = !!(rightPanel && rightPanel.classList.contains('hidden'));
+                // 全屏后只显示左栏动画渐变部分，右栏先收起（图标/文案同步为「展开概况」）
                 const leftPanel = document.getElementById('pomodoro-left-panel');
-                if (leftPanel) leftPanel.classList.remove('flex-[7]');
-                if (leftPanel) leftPanel.classList.add('flex-1');
-                // 隐藏返回按钮
+                if (leftPanel) leftPanel.style.transition = 'none';
+                _setPomodoroRightPanelCollapsed(true);
+                if (leftPanel) {
+                    void leftPanel.offsetWidth;
+                    leftPanel.style.transition = '';
+                }
+                // 隐藏返回按钮、设置与统计
                 const backBtn = document.getElementById('pomodoro-back-btn');
                 if (backBtn) backBtn.classList.add('hidden');
-                // 隐藏设置、统计和收起/展开按钮
                 const settingsBtn = document.getElementById('pomodoro-settings-btn');
                 if (settingsBtn) settingsBtn.classList.add('hidden');
                 const statsBtn = document.getElementById('pomodoro-stats-btn');
                 if (statsBtn) statsBtn.classList.add('hidden');
-                const modeToggleBtn = document.getElementById('pomodoro-mode-toggle-btn');
-                if (modeToggleBtn) modeToggleBtn.classList.add('hidden');
-                const togglePanelBtn = document.getElementById('pomodoro-toggle-panel-btn');
-                if (togglePanelBtn) togglePanelBtn.classList.add('hidden');
-                // 更新按钮图标
-                const btn = pomodoroPage.querySelector('[title="全屏"] i');
-                if (btn) btn.className = 'fas fa-compress text-xl';
+                // 右下角保留三个按钮：专注概况/任务详情切换、收起/展开概况、全屏
+                // （切换圆钮与收起按钮不再隐藏，全屏下均可直接操作）
+                _syncPomodoroFullscreenBtn(true);
             }).catch(err => {
                 console.log('全屏失败:', err);
             });
@@ -7925,50 +7935,28 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
     }
 
     document.addEventListener('fullscreenchange', () => {
-        const pomodoroPage = document.getElementById('pomodoro-page');
         if (!document.fullscreenElement) {
-            // 退出全屏，恢复收起/展开按钮
-            const togglePanelBtn = document.getElementById('pomodoro-toggle-panel-btn');
-            if (togglePanelBtn) togglePanelBtn.classList.remove('hidden');
-            // 根据收起/展开按钮的状态恢复右栏
+            // 退出全屏：按进入前记录的状态恢复右栏（未记录时回退到按钮图标状态）
             const toggleIcon = document.getElementById('pomodoro-toggle-panel-icon');
-            const wasCollapsed = toggleIcon && toggleIcon.classList.contains('fa-angles-left');
-            const rightPanel = document.getElementById('pomodoro-right-panel');
+            const collapsed = _pomodoroPreFullscreenCollapsed !== null
+                ? _pomodoroPreFullscreenCollapsed
+                : !!(toggleIcon && toggleIcon.classList.contains('fa-angles-left'));
+            _pomodoroPreFullscreenCollapsed = null;
             const leftPanel = document.getElementById('pomodoro-left-panel');
-            if (wasCollapsed) {
-                // 之前是收起状态，保持收起
-                if (rightPanel) rightPanel.classList.add('hidden');
-                if (leftPanel) {
-                    leftPanel.style.transition = 'none';
-                    leftPanel.classList.remove('flex-[7]');
-                    leftPanel.classList.add('flex-1');
-                    void leftPanel.offsetWidth;
-                    leftPanel.style.transition = '';
-                }
-            } else {
-                // 之前是展开状态，恢复右栏
-                if (rightPanel) rightPanel.classList.remove('hidden');
-                if (leftPanel) {
-                    leftPanel.style.transition = 'none';
-                    leftPanel.classList.remove('flex-1');
-                    leftPanel.classList.add('flex-[7]');
-                    void leftPanel.offsetWidth;
-                    leftPanel.style.transition = '';
-                }
+            if (leftPanel) leftPanel.style.transition = 'none';
+            _setPomodoroRightPanelCollapsed(collapsed);
+            if (leftPanel) {
+                void leftPanel.offsetWidth;
+                leftPanel.style.transition = '';
             }
-            // 恢复返回按钮
+            // 恢复返回按钮、设置与统计
             const backBtn = document.getElementById('pomodoro-back-btn');
             if (backBtn) backBtn.classList.remove('hidden');
-            // 恢复设置和统计按钮
             const settingsBtn = document.getElementById('pomodoro-settings-btn');
             if (settingsBtn) settingsBtn.classList.remove('hidden');
             const statsBtn = document.getElementById('pomodoro-stats-btn');
             if (statsBtn) statsBtn.classList.remove('hidden');
-            const modeToggleBtnExit = document.getElementById('pomodoro-mode-toggle-btn');
-            if (modeToggleBtnExit) modeToggleBtnExit.classList.remove('hidden');
-            // 更新按钮图标
-            const btn = pomodoroPage.querySelector('[title="全屏"] i');
-            if (btn) btn.className = 'fas fa-expand text-xl';
+            _syncPomodoroFullscreenBtn(false);
             // 退出全屏后重新生成动画效果（面板尺寸已变化）
             if (typeof refreshPomodoroAnimations === 'function') refreshPomodoroAnimations();
         } else {

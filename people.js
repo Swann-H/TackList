@@ -994,10 +994,12 @@ function _personInfoRowsHtml(person, mode) {
             } else {
                 valueHtml = '<span class="person-info-value' + (e.kind === 'note' ? ' person-info-note' : '') + '" title="' + escapeHtml(e.value) + '">' + escapeHtml(e.value) + '</span>';
             }
-            // 生日行：日期后附蛋糕图标按钮 —— 单击创建/查看生日倒计时（原独立按钮已并入此行）
+            // 生日行：日期后附蛋糕图标按钮 —— 单击创建/查看生日倒计时（原独立按钮已并入此行）；
+            // hover 提示按是否已关联倒计时动态切换，与点击行为一致
             if (e.kind === 'birthday') {
+                const cakeTitle = getPersonCountdown(person) ? '进入倒计时页' : '创建生日倒计时';
                 valueHtml = '<span class="person-info-value-wrap">' + valueHtml +
-                    '<button type="button" class="person-info-cake-btn" onclick="createBirthdayCountdown(\'' + escapeHtml(person.id) + '\')" title="单击创建生日倒计时（按年重复）；已关联则打开倒计时视图"><i class="fas fa-cake-candles"></i></button>' +
+                    '<button type="button" class="person-info-cake-btn" onclick="createBirthdayCountdown(\'' + escapeHtml(person.id) + '\')" title="' + cakeTitle + '"><i class="fas fa-cake-candles"></i></button>' +
                 '</span>';
             }
             return labelHtml + valueHtml;
@@ -2489,7 +2491,10 @@ function openPersonCard(personId, anchorEl) {
             '</div>';
         });
         if (orderedRelated.length > shown.length) {
-            html += '<div class="text-[10px] text-theme-muted px-2 pt-1">还有 ' + (orderedRelated.length - shown.length) + ' 个未显示</div>';
+            // 超出部分：与月视图任务超出同款的「+N 更多」居中链接，点击进入该联系人的任务筛选
+            html += '<div class="text-xs text-center">' +
+                '<span class="month-more-link text-accent cursor-pointer hover:underline block text-center" onclick="event.stopPropagation(); togglePersonFilter(\'' + personId + '\')"><span class="month-more-count">+' + (orderedRelated.length - shown.length) + '</span><span class="month-more-word"> 更多</span></span>' +
+            '</div>';
         }
     }
     html += '</div>';
