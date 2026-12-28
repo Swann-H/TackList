@@ -5040,7 +5040,11 @@ function closeDetailPickers() {
     }
 }
 
-function saveTaskDetailWithoutClose(deferRenders) {
+/* opts.throttleRender=true：输入型自动保存路径。只落盘 + 置脏，重渲染按
+   DETAIL_RENDER_THROTTLE_MS 尾随节流合帧（方案一）——连续输入时 Tailwind JIT 的
+   全文档重扫从「每次停顿」降到「每 2s 至多一次」。非输入路径（日期选择器、
+   番茄切任务等离散操作）保持立即渲染，行为不变。 */
+function saveTaskDetailWithoutClose(deferRenders, opts) {
     if (!currentDetailTaskId) return;
 
     const taskIndex = tasks.findIndex(t => t.id === currentDetailTaskId);
@@ -5061,11 +5065,15 @@ function saveTaskDetailWithoutClose(deferRenders) {
         // 退出动画路径：重渲染推迟到落地帧（与摘 detail-write-mode 同批微任务）。
         // 点击返回的响应不再被 renderView 的整板重建拖慢；主视图淡入期间内容仍为旧值，
         // 落地帧（≈0.2s 后）一次性刷新，与面板内容滑入对齐。
+        _cancelDetailThrottledRenders();
         if (!_wmDeferredRenders) _wmDeferredRenders = [];
         _wmDeferredRenders.push(renderView);
         if (typeof renderTags === 'function') _wmDeferredRenders.push(renderTags);
         if (typeof renderLists === 'function') _wmDeferredRenders.push(renderLists);
+    } else if (opts && opts.throttleRender) {
+        _scheduleDetailThrottledRenders();
     } else {
+        _cancelDetailThrottledRenders();
         renderView();
         if (typeof renderTags === 'function') renderTags();
         if (typeof renderLists === 'function') renderLists();
@@ -6775,12 +6783,16 @@ function writeModeAutoSaveDelay() {
     return (typeof getAutoSaveDelay === 'function') ? getAutoSaveDelay() : 500;
 }
 
-function scheduleWriteModeAutoSave() {
+function scheduleWriteModeAutoSave(immediateRender) {
     if (!isDetailAutoSaveActive()) return;
     if (_writeModeSaveTimer) clearTimeout(_writeModeSaveTimer);
     _writeModeSaveTimer = setTimeout(function () {
         _writeModeSaveTimer = null;
-        if (typeof saveTaskDetailWithoutClose === 'function') saveTaskDetailWithoutClose();
+        // 输入型自动保存：落盘照旧，渲染走 2s 尾随节流（方案一，见 _scheduleDetailThrottledRenders）。
+        // immediateRender=true（日期/时间选择器 change 等离散操作）：保持立即渲染，任务即时重新分组。
+        if (typeof saveTaskDetailWithoutClose === 'function') {
+            saveTaskDetailWithoutClose(false, immediateRender ? null : { throttleRender: true });
+        }
     }, writeModeAutoSaveDelay());
 }
 
@@ -6803,10 +6815,46 @@ function flushWriteModeAutoSave(deferRenders) {
 let _wmDeferredRenders = null;
 function _wmRunDeferredRenders() {
     if (!_wmDeferredRenders) return;
+    _cancelDetailThrottledRenders(); // 推迟渲染批次已覆盖置脏内容，撤销未到期的节流渲染防重复
     const fns = _wmDeferredRenders;
     _wmDeferredRenders = null;
     for (let i = 0; i < fns.length; i++) {
         try { fns[i](); } catch (e) { /* 渲染失败不应卡住落定 */ }
+    }
+}
+
+/* ---------- 方案一：详情输入自动保存的渲染节流（2026-12-28） ----------
+ * 输入型自动保存（scheduleWriteModeAutoSave 计时器）每 500ms 落盘一次，但不再立即
+ * renderView 整板重建；只置脏并按 2s 尾随节流合帧渲染。收益：连续输入时 Tailwind JIT
+ * MutationObserver 的全文档 querySelectorAll('[class]') 重扫从「每次停顿」降到
+ * 「每 2s 至多一次」（week/month 视图 6~7 万节点时单次 500ms+）。
+ * 数据安全不受影响：saveData() 仍按 500ms 原节奏落盘。
+ * 置脏清零点（全走 _cancelDetailThrottledRenders）：① 节流到期渲染自身；
+ * ② 离散操作的立即渲染分支（日期选择器等，渲染已覆盖置脏内容）；
+ * ③ 退出动画推迟渲染批次 _wmRunDeferredRenders。面板关闭路径经由 flushWriteModeAutoSave
+ * 必落入 ② 或 ③，最后一批编辑不会被节流吞掉。 */
+const DETAIL_RENDER_THROTTLE_MS = 2000;
+let _detailRendersDirty = false;
+let _detailRenderThrottleTimer = null;
+
+function _scheduleDetailThrottledRenders() {
+    _detailRendersDirty = true;
+    if (_detailRenderThrottleTimer) return;
+    _detailRenderThrottleTimer = setTimeout(function () {
+        _detailRenderThrottleTimer = null;
+        if (!_detailRendersDirty) return;
+        _detailRendersDirty = false;
+        renderView();
+        if (typeof renderTags === 'function') renderTags();
+        if (typeof renderLists === 'function') renderLists();
+    }, DETAIL_RENDER_THROTTLE_MS);
+}
+
+function _cancelDetailThrottledRenders() {
+    _detailRendersDirty = false;
+    if (_detailRenderThrottleTimer) {
+        clearTimeout(_detailRenderThrottleTimer);
+        _detailRenderThrottleTimer = null;
     }
 }
 
@@ -6824,12 +6872,12 @@ function setupWriteModeAutoSave() {
         bindPeopleRawTextarea(notes);
         bindPeopleRawTextarea(document.getElementById('detail-task-description'));
     }
-    // 时间类属性变化后同样触发防抖保存
+    // 时间类属性变化后同样触发防抖保存（离散操作，渲染立即，不走节流）
     ['detail-task-date', 'detail-task-time', 'detail-task-end-date', 'detail-task-end-time'].forEach(function (id) {
         const el = document.getElementById(id);
         if (!el) return;
         el.addEventListener('change', function () {
-            scheduleWriteModeAutoSave();
+            scheduleWriteModeAutoSave(true);
         });
     });
     _writeModeAutoSaveBound = true;
