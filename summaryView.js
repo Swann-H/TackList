@@ -1774,7 +1774,7 @@ function renderSummaryRowHtml(row, cfg) {
         // 子任务属于任务详情描述的一部分：固定逐条列出；进度数字已加在标题后
         html += '<div class="summary-task-subtasks mt-0.5 text-sm text-theme-muted" style="margin-left:' + indent + '">' +
             row.subtasks.map(st =>
-                '<div class="' + (st.completed ? 'line-through opacity-60' : '') + '">◦ ' +
+                '<div class="' + (st.completed ? 'opacity-60' : '') + '">◦ ' +
                 escapeHtml(st.text) + '</div>'
             ).join('') +
             '</div>';
@@ -2218,7 +2218,7 @@ function renderExportMarkdown(doc, options) {
                 // 固定逐条列出；进度数字已加在标题后
                 task.subtasks.forEach(st => {
                     out += contentIndent + '◦ ' +
-                        (st.completed ? '~~' + st.text + '~~' : st.text) + '\n';
+                        (st.completed ? '[x] ' : '[ ] ') + st.text + '\n';
                 });
             }
             // 有备注/子任务时留空行分隔，纯任务行之间保持紧凑
@@ -2289,7 +2289,7 @@ function renderExportPrintHtml(doc) {
         'border-left:2px solid #f3f4f6}' +
         '.subtasks{margin:2pt 0 0 12pt;padding:0;list-style:none;color:#4b5563;font-size:9pt}' +
         '.subtasks li{margin:0}' +
-        '.subtasks .done{color:#9ca3af;text-decoration:line-through}' +
+        '.subtasks .done{color:#9ca3af}' +
         'table{border-collapse:collapse;width:100%;font-size:9pt;margin:6pt 0 10pt}' +
         'th,td{border:1px solid #e5e7eb;padding:4pt 6pt;text-align:left}' +
         'th{background:#f3f4f6;font-weight:600}' +

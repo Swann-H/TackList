@@ -1388,6 +1388,9 @@ function applyDetailReadOnly(readOnly) {
 //       「按完成时间」重复模式不回溯平移已生成的下一周期实例。
 // 关键联动：重复任务派生实例的 derivedFrom.completedAt 绑定本次完成时间（取消完成时靠它精确回滚），
 //       改时间时必须同步改写，否则取消勾选会删不掉旧派生实例，再次完成时重复生成下一周期。
+// 手动编辑标记（仅手动修改后存在，取消完成/重新勾选/恢复默认时清除）：
+//   · completedAtManual = true：当前完成时间由用户手动修改（详情面板笔图标常显）；
+//   · completedAtAuto = ISO：勾选完成时自动记录的时间基线（首次手动修改时锁定，供「恢复默认」回退）。
 let _detailCompletedAtEditing = false;
 
 function _formatCompletedAtParts(iso) {
@@ -1445,6 +1448,60 @@ function confirmDetailCompletedAt(event) {
     updateTaskCompletedAt(currentDetailTaskId, picked.toISOString());
 }
 
+// 写入新的完成时间（手动修改 / 恢复默认共用）：
+// 同步维护手动编辑标记、派生实例的 derivedFrom.completedAt、落盘与撤销栈。
+function _applyTaskCompletedAt(task, nextIso, opts) {
+    if (!task || !task.completed || !nextIso) return false;
+    const manual = !!(opts && opts.manual);
+    const label = (opts && opts.label) || (manual ? '已修改完成时间' : '已恢复默认完成时间');
+    const prevIso = task.completedAt || null;
+    const prevManual = !!task.completedAtManual;
+    const prevAuto = task.completedAtAuto || null;
+
+    // 手动修改：首次锁定自动记录基线（已有基线则保持不变，多次修改不覆盖）
+    const nextManual = manual;
+    const nextAuto = manual ? ((prevManual && prevAuto) ? prevAuto : (prevIso || nextIso)) : null;
+    const metaChanged = nextManual !== prevManual || (nextAuto || null) !== (prevAuto || null);
+    if (nextIso === prevIso && !metaChanged) return false;
+
+    if (nextManual) {
+        task.completedAtManual = true;
+        task.completedAtAuto = nextAuto;
+    } else {
+        delete task.completedAtManual;
+        delete task.completedAtAuto;
+    }
+
+    const linkedDerived = [];
+    if (nextIso !== prevIso) {
+        tasks.forEach(t => {
+            if (t !== task && t.derivedFrom && t.derivedFrom.taskId === task.id && t.derivedFrom.completedAt === prevIso) {
+                linkedDerived.push({ task: t, prev: t.derivedFrom.completedAt });
+                t.derivedFrom.completedAt = nextIso;
+            }
+        });
+        task.completedAt = nextIso;
+    }
+
+    if (linkedDerived.length > 0) saveData();
+    else saveTaskPatch(task.id);
+
+    if (typeof pushUndoEntry === 'function') {
+        pushUndoEntry({
+            label: label,
+            kind: 'editTime',
+            undo: function () {
+                task.completedAt = prevIso;
+                if (prevManual) task.completedAtManual = true; else delete task.completedAtManual;
+                if (prevAuto) task.completedAtAuto = prevAuto; else delete task.completedAtAuto;
+                linkedDerived.forEach(item => { item.task.derivedFrom.completedAt = item.prev; });
+                if (currentDetailTaskId === task.id) updateDetailTimestamps(task);
+            }
+        });
+    }
+    return true;
+}
+
 function updateTaskCompletedAt(taskId, iso) {
     const task = tasks.find(t => t.id === taskId);
     if (!task || !task.completed || !iso) return;
@@ -1462,30 +1519,27 @@ function updateTaskCompletedAt(taskId, iso) {
         return;
     }
 
-    const linkedDerived = [];
-    tasks.forEach(t => {
-        if (t !== task && t.derivedFrom && t.derivedFrom.taskId === task.id && t.derivedFrom.completedAt === prevIso) {
-            linkedDerived.push({ task: t, prev: t.derivedFrom.completedAt });
-            t.derivedFrom.completedAt = nextIso;
-        }
-    });
-    task.completedAt = nextIso;
+    _applyTaskCompletedAt(task, nextIso, { manual: true, label: '已修改完成时间' });
 
-    if (linkedDerived.length > 0) saveData();
-    else saveTaskPatch(task.id);
+    if (currentDetailTaskId === task.id) updateDetailTimestamps(task);
+    renderView();
+}
 
-    if (typeof pushUndoEntry === 'function') {
-        pushUndoEntry({
-            label: '已修改完成时间',
-            kind: 'editTime',
-            undo: function () {
-                task.completedAt = prevIso;
-                linkedDerived.forEach(item => { item.task.derivedFrom.completedAt = item.prev; });
-                if (currentDetailTaskId === task.id) updateDetailTimestamps(task);
-            }
-        });
+// 「恢复默认」：清除手动编辑，回退到勾选完成时自动记录的时间（completedAtAuto）。
+function restoreDefaultCompletedAt(event) {
+    if (event && event.stopPropagation) event.stopPropagation();
+    const task = tasks.find(t => t.id === currentDetailTaskId);
+    if (!task || !task.completed || !task.completedAt) return;
+    _detailCompletedAtEditing = false;
+    closeAllTimePickers();
+    if (!task.completedAtManual) {
+        // 未手动修改过：当前时间即自动记录时间，无需回退
+        updateDetailTimestamps(task);
+        if (typeof showToast === 'function') showToast('当前已是默认完成时间', 'info');
+        return;
     }
-
+    const autoIso = task.completedAtAuto || task.completedAt;
+    _applyTaskCompletedAt(task, autoIso, { manual: false, label: '已恢复默认完成时间' });
     if (currentDetailTaskId === task.id) updateDetailTimestamps(task);
     renderView();
 }
@@ -1529,12 +1583,15 @@ function updateDetailTimestamps(task) {
                     <div id="detail-completed-time-picker" class="hidden absolute left-0 mt-1 min-w-[110px] bg-theme-tertiary rounded-lg border border-theme z-20 shadow-lg max-h-48 overflow-y-auto"></div>
                 </div>
                 <button type="button" onclick="confirmDetailCompletedAt(event)" class="flex items-center justify-center w-8 h-8 flex-shrink-0 text-green-500 hover:text-green-600 transition" title="保存"><i class="fas fa-check text-sm"></i></button>
+                <button type="button" onclick="restoreDefaultCompletedAt(event)" class="flex items-center justify-center w-8 h-8 flex-shrink-0 text-amber-500 hover:text-amber-600 transition" title="恢复默认"><i class="fas fa-undo text-sm"></i></button>
                 <button type="button" onclick="cancelDetailCompletedAtEditor(event)" class="flex items-center justify-center w-8 h-8 flex-shrink-0 text-theme-muted hover:text-theme-primary transition" title="取消"><i class="fas fa-times text-sm"></i></button>
             </div>`;
         } else {
             const editable = !(typeof detailReadOnly !== 'undefined' && detailReadOnly) && !task.extSourceId;
             if (editable) {
-                html += `<div class="flex items-center gap-1 cursor-pointer group" onclick="openDetailCompletedAtEditor(event)" title="点击修改完成时间" style="pointer-events:auto;"><i class="fas fa-check-circle"></i><span>完成：${formatTs(task.completedAt)}</span><i class="fas fa-pen text-xs ml-1 text-theme-muted opacity-0 group-hover:opacity-100 transition"></i></div>`;
+                // 手动修改过的完成时间：笔图标常显；自动记录的时间：默认隐藏，悬浮显示
+                const penCls = task.completedAtManual ? 'opacity-100' : 'opacity-0 group-hover:opacity-100';
+                html += `<div class="flex items-center gap-1 cursor-pointer group" onclick="openDetailCompletedAtEditor(event)" title="点击修改完成时间" style="pointer-events:auto;"><i class="fas fa-check-circle"></i><span>完成：${formatTs(task.completedAt)}</span><i class="fas fa-pen text-xs ml-1 text-theme-muted ${penCls} transition"></i></div>`;
             } else {
                 html += `<div class="flex items-center gap-1"><i class="fas fa-check-circle"></i><span>完成：${formatTs(task.completedAt)}</span></div>`;
             }
@@ -3049,6 +3106,8 @@ function toggleSubtaskComplete(subtaskId, completed, taskId, sourceEl) {
         // 这里先留住改动前的三个状态，供撤销与派生回滚使用
         const prevSubtaskCompletedAt = subtask.completedAt;
         const prevTaskCompletedAt = task.completedAt;
+        const prevTaskCompletedAtManual = task.completedAtManual;
+        const prevTaskCompletedAtAuto = task.completedAtAuto;
         const prevTaskProgress = task.progress;
         subtask.completed = completed;
         if (completed) {
@@ -3083,6 +3142,8 @@ function toggleSubtaskComplete(subtaskId, completed, taskId, sourceEl) {
                     subtask.completedAt = prevSubtaskCompletedAt;
                     task.completed = wasTaskCompleted;
                     task.completedAt = prevTaskCompletedAt;
+                    if (prevTaskCompletedAtManual) task.completedAtManual = true; else delete task.completedAtManual;
+                    if (prevTaskCompletedAtAuto) task.completedAtAuto = prevTaskCompletedAtAuto; else delete task.completedAtAuto;
                     task.progress = prevTaskProgress;
                     if (autoDerivedId) {
                         const di = tasks.findIndex(function (t) { return t.id === autoDerivedId; });
@@ -3161,11 +3222,15 @@ function updateTaskProgressFromSubtasks(task) {
         if (!task.completed) {
             task.completed = true;
             task.completedAt = new Date().toISOString();
+            delete task.completedAtManual;
+            delete task.completedAtAuto;
         }
     } else {
         if (task.completed) {
             task.completed = false;
             task.completedAt = null;
+            delete task.completedAtManual;
+            delete task.completedAtAuto;
         }
     }
 }
@@ -5567,6 +5632,8 @@ function syncPendingDetailEditsForRepeat(task) {
     const completionState = {
         completed: task.completed,
         completedAt: task.completedAt,
+        completedAtManual: task.completedAtManual,
+        completedAtAuto: task.completedAtAuto,
         progress: task.progress,
         progressSource: task.progressSource
     };
@@ -5584,6 +5651,8 @@ function syncPendingDetailEditsForRepeat(task) {
     // 还原完成态（同步过程中只借用了内容写入，状态归调用方管）
     task.completed = completionState.completed;
     task.completedAt = completionState.completedAt;
+    if (completionState.completedAtManual) task.completedAtManual = true; else delete task.completedAtManual;
+    if (completionState.completedAtAuto) task.completedAtAuto = completionState.completedAtAuto; else delete task.completedAtAuto;
     task.progress = completionState.progress;
     if (completionState.progressSource === undefined) delete task.progressSource;
     else task.progressSource = completionState.progressSource;
@@ -5613,6 +5682,9 @@ function createNextRepeatTask(task) {
     newTask.seriesId = task.seriesId || task.id;
     newTask.completed = false;
     newTask.completedAt = null;
+    // 完成时间手动编辑元数据属状态类字段，下一周期实例不继承
+    delete newTask.completedAtManual;
+    delete newTask.completedAtAuto;
     newTask.createdAt = new Date().toISOString();
     // 新实例是全新的本地任务：不继承回收站/外部订阅状态。
     // 附件二进制按旧 taskId 存储，元数据照搬会让新 id 拼出的 URL 全部 404，故一并清除。
@@ -5953,11 +6025,16 @@ function applyTaskCompletionToggle(task, sourceEl) {
     const preState = {
         completed: task.completed,
         completedAt: task.completedAt,
+        completedAtManual: task.completedAtManual,
+        completedAtAuto: task.completedAtAuto,
         progress: task.progress,
         progressSource: task.progressSource
     };
     task.completed = !task.completed;
     task.completedAt = task.completed ? new Date().toISOString() : null;
+    // 勾选完成记录的是自动时间（非手动修改）；取消完成一并清除手动编辑元数据
+    delete task.completedAtManual;
+    delete task.completedAtAuto;
 
     let structuralChange = false;
     let derivedId = null;
@@ -5994,6 +6071,8 @@ function applyTaskCompletionToggle(task, sourceEl) {
         undo: function () {
             task.completed = preState.completed;
             task.completedAt = preState.completedAt;
+            if (preState.completedAtManual) task.completedAtManual = true; else delete task.completedAtManual;
+            if (preState.completedAtAuto) task.completedAtAuto = preState.completedAtAuto; else delete task.completedAtAuto;
             task.progress = preState.progress;
             if (preState.progressSource === undefined) delete task.progressSource;
             else task.progressSource = preState.progressSource;

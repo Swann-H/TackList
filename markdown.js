@@ -1164,6 +1164,133 @@ function _mdSelectWholeEditor() {
     sel.addRange(range);
 }
 
+// ---- 活动行内起手划选：把正在编辑的行自动落定为渲染态，接管跨行选区 ----
+// 活动行是单个 textarea，浏览器原生选区被限制在 textarea 内，无法越过当前行；
+// 指针拖动达到阈值后先把当前块全量落定重渲染，再用 caretRangeFromPoint 在渲染 DOM
+// 上重建选区并随指针持续扩展，从而支持从编辑行起手跨多行划选。
+let _mdTextareaDragCleanup = null;
+
+function _mdCaretRangeAtPoint(x, y) {
+    try {
+        if (document.caretRangeFromPoint) return document.caretRangeFromPoint(x, y);
+        if (document.caretPositionFromPoint) {
+            const p = document.caretPositionFromPoint(x, y);
+            if (p && p.offsetNode) {
+                const r = document.createRange();
+                r.setStart(p.offsetNode, p.offset);
+                r.collapse(true);
+                return r;
+            }
+        }
+    } catch (err) { /* 越界坐标等异常：退回调用方兜底 */ }
+    return null;
+}
+
+function _mdCaretPointAtEditorEdge(el, atEnd) {
+    const blocks = el ? el.querySelectorAll('.md-block') : null;
+    if (!blocks || !blocks.length) return null;
+    const b = atEnd ? blocks[blocks.length - 1] : blocks[0];
+    return { node: b, offset: atEnd ? b.childNodes.length : 0 };
+}
+
+// 指针坐标 → 编辑器内选区落点；上下越界时贴到首/尾块，左右越界按编辑器边界夹取
+function _mdCaretPointInEditor(el, x, y) {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    if (y < rect.top) return _mdCaretPointAtEditorEdge(el, false);
+    if (y > rect.bottom) return _mdCaretPointAtEditorEdge(el, true);
+    const cx = Math.max(rect.left + 1, Math.min(x, rect.right - 1));
+    const cy = Math.max(rect.top + 1, Math.min(y, rect.bottom - 1));
+    const r = _mdCaretRangeAtPoint(cx, cy);
+    if (r && el.contains(r.startContainer)) {
+        return { node: r.startContainer, offset: r.startOffset };
+    }
+    return null;
+}
+
+function _mdBindActiveTextareaSelectDrag(ta) {
+    ta.addEventListener('mousedown', function (e) {
+        if (e.button !== 0 || _mdEditor.readOnly) return;
+        if (_mdTextareaDragCleanup) _mdTextareaDragCleanup();
+        const sx = e.clientX;
+        const sy = e.clientY;
+        let converted = false;
+        let anchor = null;
+        let desiredFocus = null;
+        let appliedSel = null; // 最近一次本模块写入的选区端点，用于区分「自己写的」与浏览器原生改写
+        const applySelection = function (focus) {
+            const sel = window.getSelection();
+            if (!sel || !anchor || !focus) return;
+            if (typeof sel.setBaseAndExtent === 'function') {
+                sel.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+            } else {
+                const range = document.createRange();
+                range.setStart(anchor.node, anchor.offset);
+                range.setEnd(focus.node, focus.offset);
+                sel.removeAllRanges();
+                sel.addRange(range);
+            }
+            appliedSel = {
+                an: sel.anchorNode, ao: sel.anchorOffset,
+                fn: sel.focusNode, fo: sel.focusOffset
+            };
+        };
+        const updateSelection = function (ev) {
+            const el = _mdEditorEl();
+            if (!el || !anchor) return;
+            const focus = _mdCaretPointInEditor(el, ev.clientX, ev.clientY);
+            if (!focus) return;
+            desiredFocus = focus;
+            applySelection(focus);
+        };
+        // 浏览器原生拖选在 mousemove 默认行为里仍会把选区端点扩到指针命中点（可能是编辑器外的
+        // 面板按钮/标题），导致格式工具栏拿不到编辑器内选区而隐藏；selectionchange 时强制拉回。
+        const onSelectionChange = function () {
+            if (!converted || !anchor || !desiredFocus) return;
+            const sel = window.getSelection();
+            if (!sel || !sel.anchorNode || !sel.focusNode) return;
+            if (appliedSel
+                && sel.anchorNode === appliedSel.an && sel.anchorOffset === appliedSel.ao
+                && sel.focusNode === appliedSel.fn && sel.focusOffset === appliedSel.fo) return;
+            applySelection(desiredFocus);
+        };
+        const onMove = function (ev) {
+            if (!converted) {
+                if (Math.abs(ev.clientX - sx) < _MD_CLICK_DRAG_THRESHOLD
+                    && Math.abs(ev.clientY - sy) < _MD_CLICK_DRAG_THRESHOLD) return;
+                if (_mdEditor.activeTextarea !== ta) { cleanup(); return; }
+                converted = true;
+                _mdSelectGestureActive = true;
+                // 全量落定并重渲染为渲染态（选区随后按坐标重建，不依赖被替换的 textarea 节点）
+                _mdCommitActive();
+                const el = _mdEditorEl();
+                if (!el) { cleanup(); return; }
+                anchor = _mdCaretPointInEditor(el, sx, sy) || _mdCaretPointAtEditorEdge(el, false);
+                if (!anchor) { cleanup(); return; }
+            }
+            updateSelection(ev);
+        };
+        const onUp = function (ev) {
+            if (converted && ev && typeof ev.clientX === 'number') updateSelection(ev);
+            cleanup();
+        };
+        function cleanup() {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            document.removeEventListener('selectionchange', onSelectionChange);
+            window.removeEventListener('blur', onUp);
+            if (_mdTextareaDragCleanup === cleanup) _mdTextareaDragCleanup = null;
+            _mdSelectGestureActive = false;
+        }
+        _mdTextareaDragCleanup = cleanup;
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+        document.addEventListener('selectionchange', onSelectionChange);
+        window.addEventListener('blur', onUp);
+    });
+}
+
 function _mdStartEmptyBlock() {
     if (_mdEditor.readOnly) return;
     if (_mdEditor.activeTextarea) _mdCommitActive();
@@ -1267,6 +1394,7 @@ function _mdActivateBlockAt(blockStart, caret) {
 }
 
 function _mdBindActiveTextarea(ta) {
+    _mdBindActiveTextareaSelectDrag(ta);
     ta.addEventListener('input', function () {
         _mdUpdateActiveSource();
         _mdAutoGrow(ta);
@@ -1499,8 +1627,15 @@ function _mdRenderedIndexAt(wrap, node, offset) {
         }
         return null;
     }
-    // 边界落在元素上（如命中块内边距）：按子节点边界累计可见文本长度
+    // 边界落在元素上（如标题/列表行/空行/块内边距）：按 wrap 起点到该边界的文本长度计算，
+    // 嵌套元素（如 .md-li-text）也能正确带上其前面的缩进/标记文本；失败时退回旧逐子节点累计。
     if (node.nodeType === Node.ELEMENT_NODE && wrap.contains(node)) {
+        try {
+            const r = document.createRange();
+            r.setStart(wrap, 0);
+            r.setEnd(node, offset);
+            return r.toString().length;
+        } catch (err) { /* 偏移越界等异常：走下方兜底 */ }
         let idx = 0;
         for (let i = 0; i < node.childNodes.length && i < offset; i++) {
             idx += (node.childNodes[i].textContent || '').length;
@@ -1543,8 +1678,9 @@ function _mdBlockOfWrap(wrap) {
 
 // 渲染 DOM 选区边界（node, offset）→ 整篇源码偏移。
 // 文本节点：命中块内做可见→源码映射后加上块起点；
-// 元素节点：offset=0 取第一个块开头，否则向前找最近的块取其末尾
-//（覆盖「整篇选中时边界落在编辑器容器上」的情形）。
+// 元素节点：若落在某个 .md-block 内部（含块包裹元素自身，以及标题/列表行/空行等
+// 子元素边界），先按该块内可见文本下标映射回源码；无可见文本（空行）再按块首/块尾兜底。
+// 仅当边界落在编辑器容器本身（整篇选中）时，才按 offset 取首块开头/前一最近的块末尾。
 function _mdSourceOffsetFromSelectionPoint(node, offset) {
     if (!node) return null;
     if (node.nodeType === Node.TEXT_NODE) {
@@ -1558,6 +1694,17 @@ function _mdSourceOffsetFromSelectionPoint(node, offset) {
         return mapped == null ? null : block.start + mapped;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return null;
+    const ownWrap = node.closest ? node.closest('.md-block') : null;
+    if (ownWrap) {
+        const block = _mdBlockOfWrap(ownWrap);
+        if (!block) return null;
+        const rIdx = _mdRenderedIndexAt(ownWrap, node, offset);
+        if (rIdx != null) {
+            const mapped = _mdMapRenderedToRaw(block, ownWrap.textContent, rIdx);
+            if (mapped != null) return block.start + mapped;
+        }
+        return offset === 0 ? block.start : block.end;
+    }
     if (offset === 0) {
         const first = node.querySelector('.md-block');
         const b = first && _mdBlockOfWrap(first);

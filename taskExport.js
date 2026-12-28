@@ -425,7 +425,7 @@ function renderTaskExportPrintHtml(model) {
         'border-left:2px solid #f3f4f6}' +
         '.subtasks{margin:2pt 0 0 12pt;padding:0;list-style:none;color:#4b5563;font-size:9pt}' +
         '.subtasks li{margin:0}' +
-        '.subtasks .done{color:#9ca3af;text-decoration:line-through}' +
+        '.subtasks .done{color:#9ca3af}' +
         '.footer{margin-top:16pt;color:#9ca3af;font-size:8pt;text-align:center}' +
         '</style></head><body>' +
         '<h1>' + esc(model.title) + '</h1>' +

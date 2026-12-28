@@ -835,9 +835,12 @@ function _batchSetCompleted(state) {
     if (affected.length === 0) { _batchToast('选中的任务已是该状态', 'info'); return; }
     const undoFns = [];
     affected.forEach(function (task) {
-        const pre = { completed: task.completed, completedAt: task.completedAt };
+        const pre = { completed: task.completed, completedAt: task.completedAt, completedAtManual: task.completedAtManual, completedAtAuto: task.completedAtAuto };
         task.completed = state;
         task.completedAt = state ? new Date().toISOString() : null;
+        // 勾选完成记录的是自动时间（非手动修改）；取消完成一并清除手动编辑元数据
+        delete task.completedAtManual;
+        delete task.completedAtAuto;
         let derivedId = null;
         if (state && task.repeat && task.repeat.type && typeof createNextRepeatTask === 'function') {
             const next = createNextRepeatTask(task);
@@ -846,6 +849,8 @@ function _batchSetCompleted(state) {
         undoFns.push(function () {
             task.completed = pre.completed;
             task.completedAt = pre.completedAt;
+            if (pre.completedAtManual) task.completedAtManual = true; else delete task.completedAtManual;
+            if (pre.completedAtAuto) task.completedAtAuto = pre.completedAtAuto; else delete task.completedAtAuto;
             if (derivedId) {
                 const di = tasks.findIndex(function (t) { return t.id === derivedId; });
                 if (di !== -1) tasks.splice(di, 1);

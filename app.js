@@ -2049,6 +2049,8 @@ function applyDisplaySettings() {
 
     // 侧边栏清单配置：固定项（所有任务/今天/明天/最近3天/最近7天/摘要）与分组（标签/过滤器）显隐
     if (typeof applySidebarItemsConfig === 'function') applySidebarItemsConfig();
+    // 「联系人」分组条目显隐随「有内容时显示/显示」配置即时切换（auto 仅未完成，show 含已完成）
+    if (typeof renderPeopleSidebar === 'function') renderPeopleSidebar();
 
     // 番茄专注：背景流动效果开关（开启时 body.bg-flow-strong 触发 background-position 强动画）
     document.body.classList.toggle('bg-flow-strong', settings.bgFlowEffect === true);

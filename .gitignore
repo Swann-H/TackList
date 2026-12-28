@@ -10,6 +10,8 @@ launch.lock
 bg_carousel.json
 # Background image proxy cache (runtime)
 bg_api_cache/
+# Upgrade backup snapshots (runtime, written by updater)
+backups/
 
 # User data
 data.json

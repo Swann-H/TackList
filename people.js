@@ -72,6 +72,16 @@ function countPersonMentions(personId) {
     return n;
 }
 
+// 侧边栏「联系人」分组专用口径：只计未完成且未删除的相关任务（与清单/标签的未完成计数一致）
+function countPersonUncompletedMentions(personId) {
+    let n = 0;
+    for (let i = 0; i < tasks.length; i++) {
+        const t = tasks[i];
+        if (!t.deletedAt && !t.completed && (t.peopleIds || []).indexOf(personId) !== -1) n++;
+    }
+    return n;
+}
+
 // 新建成员/增删别名后：既有正文里的 @名字 可能从普通文本变为提及，全量重算派生缓存。
 // 正文未变，不 touchTask（避免扰动任务排序/更新时间）。
 function _recomputeAllPeopleIds() {
@@ -2393,6 +2403,17 @@ function bindPeopleRawTextarea(ta) {
 let _personCardId = null;
 let _personCardAnchor = null; // 记住锚点：卡片内操作后就地刷新不跳位
 
+// 相关任务卡片的精简时间：标题优先保证宽度，时间在标题/时间放不下时压缩显示——
+// 本日非时间段任务只显示时刻（HH:MM）；时间段任务显示开始日期、非本日任务显示当天日期（非今年带年份）
+function _personCardShortTimeLabel(task) {
+    if (!task || !task.startTime) return '';
+    const d = new Date(task.startTime);
+    const b = getDateBounds();
+    const isToday = d >= b.todayStart && d < b.tomorrowStart;
+    if (isToday && !task.endTime && !task.isAllDay) return formatTime(d);
+    return fmtMD(d);
+}
+
 function openPersonCard(personId, anchorEl) {
     const person = getPersonById(personId);
     const card = document.getElementById('person-card');
@@ -2403,14 +2424,22 @@ function openPersonCard(personId, anchorEl) {
     const related = tasks.filter(function (t) {
         return !t.deletedAt && (t.peopleIds || []).indexOf(personId) !== -1;
     });
-    related.sort(function (a, b) {
-        const ca = a.completed ? 1 : 0, cb = b.completed ? 1 : 0;
-        if (ca !== cb) return ca - cb;
+    // 相关任务排序：未完成优先（按开始时间升序，无日期最后），已完成按完成时间倒序；
+    // 仅展示前 5 条，其余数量在底部提示
+    const incompleteRelated = related.filter(function (t) { return !t.completed; });
+    const completedRelated = related.filter(function (t) { return t.completed; });
+    incompleteRelated.sort(function (a, b) {
         const ta = a.startTime ? new Date(a.startTime).getTime() : Infinity;
         const tb = b.startTime ? new Date(b.startTime).getTime() : Infinity;
         return ta - tb;
     });
-    const shown = related.slice(0, 8);
+    completedRelated.sort(function (a, b) {
+        const ca = a.completedAt || a.createdAt;
+        const cb = b.completedAt || b.createdAt;
+        return new Date(cb || 0) - new Date(ca || 0);
+    });
+    const orderedRelated = incompleteRelated.concat(completedRelated);
+    const shown = orderedRelated.slice(0, 5);
 
     let html = '<div class="flex items-start gap-3 mb-1">' +
         renderPersonAvatarHtml(person, 'w-10 h-10', 'text-sm') +
@@ -2422,7 +2451,8 @@ function openPersonCard(personId, anchorEl) {
             _personMentionLineHtml(person, false) +
         '</div>' +
         '<div class="flex items-center gap-0.5 flex-shrink-0">' +
-            '<button type="button" onclick="editPersonFromCard(\'' + personId + '\')" class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-theme-primary transition"><i class="fas fa-pen text-sm"></i></button>' +
+            '<button type="button" onclick="copyPersonName(\'' + personId + '\')" class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-theme-primary transition" title="复制联系人名称"><i class="fas fa-copy text-sm"></i></button>' +
+            '<button type="button" onclick="editPersonFromCard(\'' + personId + '\')" class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-theme-primary transition" title="编辑"><i class="fas fa-pen text-sm"></i></button>' +
             '<button type="button" onclick="closePersonCard()" class="w-8 h-8 flex items-center justify-center text-theme-muted hover:text-theme-primary transition"><i class="fas fa-xmark text-sm"></i></button>' +
         '</div>' +
     '</div>';
@@ -2439,16 +2469,27 @@ function openPersonCard(personId, anchorEl) {
         html += '<div class="text-xs text-theme-muted py-2">暂无任务提及该联系人</div>';
     } else {
         shown.forEach(function (t) {
-            const overdue = !t.completed && isTaskOverdue(t);
-            const timeText = formatTaskTimeLabel(t);
-            html += '<div onclick="openPersonCardTask(\'' + t.id + '\')" class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-theme-tertiary transition cursor-pointer">' +
-                '<span class="flex-1 min-w-0 truncate text-sm ' + (t.completed ? 'line-through text-theme-muted' : 'text-theme-primary') + '">' + escapeHtml(t.title || '(无标题)') + '</span>' +
-                (overdue ? '<span class="text-[10px] ' + OVERDUE_TEXT_CLASS + ' flex-shrink-0">已逾期</span>' : '') +
-                (timeText ? '<span class="text-[10px] ' + (overdue ? OVERDUE_TEXT_CLASS : 'text-theme-muted') + ' flex-shrink-0">' + escapeHtml(timeText) + '</span>' : '') +
+            // 与任务列表保持一致的视觉口径：左侧色条、优先级底色、标题完成态、右侧时间与逾期标红；
+            // 不渲染勾选框、标签、清单、进度等附加信息
+            const list = lists.find(function (l) { return l.id === t.listId; });
+            const listColor = list ? list.color : '#9ca3af';
+            const extBarColor = (typeof _extTaskBarColor === 'function') ? _extTaskBarColor(t, listColor) : listColor;
+            const barColor = getTaskBarColor(t, extBarColor);
+            const quad = getQuadrantColorClass(t);
+            const extIcon = (typeof _extTaskIconHtml === 'function') ? _extTaskIconHtml(t) : '';
+            const isOverdue = isTaskOverdue(t);
+            const fullTitle = t.title || '(无标题)';
+            const timeDisplay = _personCardShortTimeLabel(t);
+            const timeFull = formatTaskTimeLabel(t, true);
+            const timeTextClass = isOverdue ? OVERDUE_TEXT_CLASS : 'text-theme-primary';
+            html += '<div onclick="openPersonCardTask(\'' + t.id + '\')" class="relative flex items-center gap-2 py-2 px-3 mb-0.5 rounded-r-lg ' + quad.bg + ' hover:opacity-85 transition cursor-pointer ' + (t.completed ? 'opacity-55' : '') + '">' +
+                '<div class="task-list-color-bar" style="background-color: ' + barColor + ';"></div>' +
+                '<span class="flex-1 min-w-0 truncate text-sm ' + (t.completed ? 'text-theme-secondary' : 'text-theme-primary') + '" title="' + escapeHtml(fullTitle) + '">' + extIcon + escapeHtml(fullTitle) + '</span>' +
+                (timeDisplay ? '<span class="flex-shrink-0 text-xs ' + timeTextClass + ' whitespace-nowrap" title="' + escapeHtml(timeFull) + '"><i class="fas fa-clock mr-1"></i>' + escapeHtml(timeDisplay) + '</span>' : '') +
             '</div>';
         });
-        if (related.length > shown.length) {
-            html += '<div class="text-[10px] text-theme-muted px-2 pt-1">还有 ' + (related.length - shown.length) + ' 个未显示</div>';
+        if (orderedRelated.length > shown.length) {
+            html += '<div class="text-[10px] text-theme-muted px-2 pt-1">还有 ' + (orderedRelated.length - shown.length) + ' 个未显示</div>';
         }
     }
     html += '</div>';
@@ -2574,6 +2615,16 @@ function _personFieldValue(person, key) {
         return f ? String(f.value || '') : '';
     }
     return '';
+}
+
+// 复制联系人名称（浮层卡片右上角按钮）
+async function copyPersonName(personId) {
+    const person = getPersonById(personId);
+    if (!person) return;
+    const name = String(person.name || '');
+    if (!name) return;
+    const ok = await copyTextToClipboard(name);
+    showToast(ok ? '已复制' : '复制失败，请手动复制', ok ? 'success' : 'warning');
 }
 
 async function copyPersonField(personId, field) {
@@ -3203,21 +3254,30 @@ function peopleBatchDelete() {
 }
 
 /* ==================== 侧边栏「联系人」分组 ==================== */
-// 与清单/标签平行的快捷筛选分组：仅列有 ≥1 条未删除相关任务的联系人（不含归档），
-// 单击筛选该联系人的相关任务（togglePersonFilter，再点取消）。无相关任务者不出现，保持侧边栏精简。
+// 与清单/标签平行的快捷筛选分组：条目计数只计未完成任务（与清单/标签口径一致）。
+// 条目显隐：配置为「有内容时显示」（auto）时仅列有 ≥1 条未完成相关任务的联系人；
+// 配置为「显示」（show）时按有无关联任务（含已完成）列出；均不含归档联系人。
+function _sidebarPeopleList() {
+    const autoMode = (typeof getSidebarItemVisibility === 'function' ? getSidebarItemVisibility('people') : 'auto') === 'auto';
+    return (settings.people || []).filter(function (p) {
+        if (p.archived) return false;
+        return autoMode ? countPersonUncompletedMentions(p.id) > 0 : countPersonMentions(p.id) > 0;
+    });
+}
+
 function countPeopleWithTasks() {
-    return (settings.people || []).filter(function (p) { return !p.archived && countPersonMentions(p.id) > 0; }).length;
+    return (settings.people || []).filter(function (p) { return !p.archived && countPersonUncompletedMentions(p.id) > 0; }).length;
 }
 
 function renderPeopleSidebar() {
     const section = document.getElementById('sidebar-people-section');
     const container = document.getElementById('sidebar-people-container');
     if (!section || !container) return;
-    const people = (settings.people || []).filter(function (p) { return !p.archived && countPersonMentions(p.id) > 0; });
+    const people = _sidebarPeopleList();
     people.sort(function (a, b) { return comparePersonNamesByPinyin(a.name, b.name); });
     container.innerHTML = '';
     people.forEach(function (p) {
-        const n = countPersonMentions(p.id);
+        const n = countPersonUncompletedMentions(p.id);
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.id = 'sidebar-person-' + p.id;
@@ -3225,7 +3285,7 @@ function renderPeopleSidebar() {
         btn.title = '筛选 @' + p.name + ' 的相关任务';
         btn.innerHTML = renderPersonAvatarHtml(p, 'w-4 h-4', 'text-[9px]') +
             '<span class="sidebar-text flex-1 min-w-0 truncate">' + escapeHtml(p.name) + '</span>' +
-            '<span class="sidebar-count text-xs text-theme-muted">' + n + '</span>';
+            (n > 0 ? '<span class="sidebar-count text-xs text-theme-muted">' + n + '</span>' : '<span class="sidebar-count"></span>');
         btn.onclick = function () { togglePersonFilter(p.id, true); };
         container.appendChild(btn);
     });
@@ -3322,9 +3382,13 @@ function initPeopleBindings() {
         e.stopPropagation();
     }, true);
 
-    // 滚动时收起候选面板（fixed 定位不跟随滚动，避免悬空错位）
-    document.addEventListener('scroll', function () {
-        if (_mp.open) closePeopleMentionPicker();
+    // 滚动时收起候选面板（fixed 定位不跟随滚动，避免悬空错位）。
+    // 仅当滚动容器是候选锚点输入框的祖先（如详情面板正文滚动）时才收起；
+    // 任务列表重渲染/恢复滚动位置触发的 scroll 与候选位置无关，不得打断正在输入 @ 的候选面板。
+    document.addEventListener('scroll', function (e) {
+        if (!_mp.open || !_mp.ta) return;
+        const t = e.target;
+        if (t && typeof t.contains === 'function' && t.contains(_mp.ta)) closePeopleMentionPicker();
     }, true);
 
     // Esc 一次性消费状态：松开 Esc 或窗口失焦时复位（避免 keyup 丢失时永久吞 Esc）

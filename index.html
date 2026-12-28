@@ -2952,6 +2952,12 @@
             margin-bottom: 2px;
             transition: background-color 0.15s ease;
         }
+        /* 任务列表滚动容器禁用浏览器滚动锚定：详情栏自动保存会整板重建任务列表，
+           虚拟滚动占位高度重算时锚定会悄悄修正 scrollTop（表现为列表逐次上移），
+           并触发 scroll 事件打断 @ 候选面板；滚动位置完全由 JS 的 scrollTop 恢复逻辑掌控。 */
+        .task-list-view {
+            overflow-anchor: none;
+        }
         /* 视图任务卡「任务详情」预览块（任务 / 日程 / 月视图单天浮层 / 四象限 / 看板 / 回收站 / 归档清单页共用）。
            内容由 utils.js renderTaskDetailsBlock / renderTaskNotesPreview 产出（Markdown 纯文本投影），
            这里负责行数裁剪：默认 4 行；组合块里描述行 1-3 行、看板 2 行，
@@ -3103,7 +3109,6 @@
         }
         .subtask-time-date { font-size: 11px; line-height: 11px; opacity: .75; }
         .subtask-time-clock { font-size: 12px; line-height: 13px; }
-        .subtask-item.subtask-completed .subtask-time-label { text-decoration: line-through; }
 
         /* —— 铃铛与删除按钮：固定 20×20 ——
            必须固定高度（不能只靠 padding + 继承行高）：否则按钮盒高 32px 会把行撑高 8px，
@@ -5655,7 +5660,7 @@
         .md-task-checkbox { flex-shrink: 0; width: 14px; height: 14px; margin-top: 0.35em; accent-color: var(--accent-color); cursor: pointer; }
         .md-task-checkbox:disabled { cursor: default; }
         .md-task-text { flex: 1 1 auto; min-width: 0; margin-left: 0.5em; white-space: pre-wrap; overflow-wrap: break-word; }
-        .md-task-done .md-task-text { color: var(--text-muted); text-decoration: line-through; }
+        .md-task-done .md-task-text { color: var(--text-muted); }
         .md-quote-row { min-height: 1.7em; padding-left: 0.8em; border-left: 3px solid var(--border-color); color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: break-word; }
         .md-code { margin: 0.5em 0; padding: 0.6em 0.75em; border-radius: 0.5em; background: var(--bg-tertiary); color: var(--text-primary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; line-height: 1.55; overflow-x: auto; white-space: pre; }
         .md-inline-code { padding: 0.08em 0.32em; border-radius: 0.3em; background: var(--bg-tertiary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
@@ -5960,7 +5965,7 @@
                         </button>
                     </div>
                     <div id="sidebar-people-container" class="space-y-1">
-                        <!-- 联系人列表（仅有相关任务者） -->
+                        <!-- 联系人列表（仅有未完成任务者） -->
                     </div>
                 </div>
 
