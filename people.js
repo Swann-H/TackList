@@ -2471,30 +2471,21 @@ function openPersonCard(personId, anchorEl) {
         html += '<div class="text-xs text-theme-muted py-2">暂无任务提及该联系人</div>';
     } else {
         shown.forEach(function (t) {
-            // 与任务列表保持一致的视觉口径：左侧色条、优先级底色、标题完成态、右侧时间与逾期标红；
-            // 不渲染勾选框、标签、清单、进度等附加信息
-            const list = lists.find(function (l) { return l.id === t.listId; });
-            const listColor = list ? list.color : '#9ca3af';
-            const extBarColor = (typeof _extTaskBarColor === 'function') ? _extTaskBarColor(t, listColor) : listColor;
-            const barColor = getTaskBarColor(t, extBarColor);
-            const quad = getQuadrantColorClass(t);
-            const extIcon = (typeof _extTaskIconHtml === 'function') ? _extTaskIconHtml(t) : '';
+            // 轻量清单样式：与联系人信息区同质，去掉任务列表的色条与优先级底色，
+            // 仅保留完成态（灰度 + 无删除线）、逾期标红、精简时间与悬停完整信息
             const isOverdue = isTaskOverdue(t);
             const fullTitle = t.title || '(无标题)';
             const timeDisplay = _personCardShortTimeLabel(t);
             const timeFull = formatTaskTimeLabel(t, true);
             const timeTextClass = isOverdue ? OVERDUE_TEXT_CLASS : 'text-theme-primary';
-            html += '<div onclick="openPersonCardTask(\'' + t.id + '\')" class="relative flex items-center gap-2 py-2 px-3 mb-0.5 rounded-r-lg ' + quad.bg + ' hover:opacity-85 transition cursor-pointer ' + (t.completed ? 'opacity-55' : '') + '">' +
-                '<div class="task-list-color-bar" style="background-color: ' + barColor + ';"></div>' +
-                '<span class="flex-1 min-w-0 truncate text-sm ' + (t.completed ? 'text-theme-secondary' : 'text-theme-primary') + '" title="' + escapeHtml(fullTitle) + '">' + extIcon + escapeHtml(fullTitle) + '</span>' +
-                (timeDisplay ? '<span class="flex-shrink-0 text-xs ' + timeTextClass + ' whitespace-nowrap" title="' + escapeHtml(timeFull) + '"><i class="fas fa-clock mr-1"></i>' + escapeHtml(timeDisplay) + '</span>' : '') +
+            html += '<div onclick="openPersonCardTask(\'' + t.id + '\')" class="flex items-center gap-2 py-1.5 px-2 -mx-2 mb-0.5 rounded-lg hover:bg-theme-tertiary transition cursor-pointer ' + (t.completed ? 'opacity-55' : '') + '">' +
+                '<span class="flex-1 min-w-0 truncate text-sm ' + (t.completed ? 'text-theme-secondary' : 'text-theme-primary') + '" title="' + escapeHtml(fullTitle) + '">' + escapeHtml(fullTitle) + '</span>' +
+                (timeDisplay ? '<span class="flex-shrink-0 text-xs ' + timeTextClass + ' whitespace-nowrap" title="' + escapeHtml(timeFull) + '">' + escapeHtml(timeDisplay) + '</span>' : '') +
             '</div>';
         });
         if (orderedRelated.length > shown.length) {
-            // 超出部分：与月视图任务超出同款的「+N 更多」居中链接，点击进入该联系人的任务筛选
-            html += '<div class="text-xs text-center">' +
-                '<span class="month-more-link text-accent cursor-pointer hover:underline block text-center" onclick="event.stopPropagation(); togglePersonFilter(\'' + personId + '\')"><span class="month-more-count">+' + (orderedRelated.length - shown.length) + '</span><span class="month-more-word"> 更多</span></span>' +
-            '</div>';
+            // 超出部分：与任务行同规格的轻量尾部行，点击进入该联系人的任务筛选
+            html += '<div onclick="event.stopPropagation(); togglePersonFilter(\'' + personId + '\')" class="flex items-center py-1.5 px-2 -mx-2 rounded-lg hover:bg-theme-tertiary transition cursor-pointer text-xs text-theme-muted hover:text-accent">+' + (orderedRelated.length - shown.length) + ' 更多</div>';
         }
     }
     html += '</div>';

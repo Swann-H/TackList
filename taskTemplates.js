@@ -969,7 +969,7 @@ function _templateMetaChips(meta, extraNeedsTime, hideTimeWarning, hideSuggested
     }
     const timeText = meta.timeLabel || meta.suggestedTime;
     if (timeText && !hideSuggestedTime) {
-        chips.push(chip('far fa-clock text-accent', timeText, 'tpl-picker-time-chip border-theme text-theme-muted bg-theme-secondary'));
+        chips.push(chip('', timeText, 'tpl-picker-time-chip border-theme text-theme-muted bg-theme-secondary'));
     }
     if (meta.listName) chips.push(chip('fas fa-inbox', meta.listName));
     meta.tags.slice(0, 2).forEach(function (tag) {
@@ -1126,7 +1126,7 @@ function _templatePickerRowHTML(tpl, options) {
                 '<span class="block text-base font-medium text-theme-primary truncate">' + escapeHtml(name) + '</span>' +
                 _templateDetailLineHTML(meta.task) +
                 '<span data-tpl-info-line class="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0 text-xs text-theme-secondary mt-0.5">' +
-                    (timeText ? '<span class="inline-flex items-center gap-1 flex-shrink-0 text-theme-secondary"><i class="far fa-clock"></i>' + escapeHtml(timeText) + '</span>' : '') +
+                    (timeText ? '<span class="flex-shrink-0 text-theme-secondary">' + escapeHtml(timeText) + '</span>' : '') +
                     // 清单名允许收缩换行（overflow-wrap:anywhere 兜住超长英文名），不再截断到 110px
                     '<span class="inline-flex items-center gap-1 min-w-0">' +
                         '<span class="w-2 h-2 rounded-full flex-shrink-0" style="background:' + listColor + ';"></span>' +
@@ -2024,7 +2024,7 @@ function _renderTaskTemplateRow(tpl, searching) {
             <div data-tpl-title class="text-base font-medium text-theme-primary truncate">${titleHtml}</div>
             ${detailHtml}
             <div data-tpl-info-line class="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0 text-xs text-theme-secondary mt-0.5">
-                ${timeText ? '<span class="inline-flex items-center gap-1 flex-shrink-0 text-theme-secondary"><i class="far fa-clock"></i>' + escapeHtml(timeText) + '</span>' : ''}
+                ${timeText ? '<span class="flex-shrink-0 text-theme-secondary">' + escapeHtml(timeText) + '</span>' : ''}
                 <span class="inline-flex items-center gap-1 min-w-0">
                     <span class="w-2 h-2 rounded-full flex-shrink-0" style="background:${listDotColor};"></span>
                     <span class="min-w-0" style="overflow-wrap:anywhere;">${escapeHtml(listLabel)}</span>

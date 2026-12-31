@@ -1249,6 +1249,14 @@ function _mfClearHistory() {
     _mfState.redo = [];
 }
 
+// 外部路径（渲染态粘贴替换 / 键入替换）整篇源码变更后同步 lastSource：
+// 保持 _mfOnKeydown 撤销守卫（source !== lastSource 视为手工输入改写）不误清撤销栈，
+// 使粘贴/键入替换与格式操作共用同一套 Ctrl+Z / Ctrl+Y 撤销栈
+function _mfNoteExternalSourceChange() {
+    if (typeof _mdEditor === 'undefined' || !_mdEditor.target) return;
+    _mfState.lastSource = _mdEditor.source;
+}
+
 function _mfPushHistory(from, to, mode) {
     if (typeof _mdEditor === 'undefined' || !_mdEditor.source) return;
     const snap = {

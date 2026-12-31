@@ -597,6 +597,26 @@ function onDetailAllDayChange() {
     updateDetailTimeBtnText();
 }
 
+// 详情栏开始/结束时间输入框右侧清除按钮（复用回收站搜索框的 search-clear-btn 样式）：
+// 开始时刻清空 → 保留日期，任务从「时刻任务」转为「全天任务」；
+// 结束时刻清空 → 保留结束日期，任务回到单时刻状态（时间解析层对「开始为时刻且结束时刻为空」
+// 视为不设 endTime，避免同日时段被解读成结束 00:00 而触发校验失败）。
+// 两者均派发 change，走既有 onDetailAllDayChange / 自动保存管线。
+function _syncDetailTimeClearBtn() {
+    _syncSearchClearBtn(document.getElementById('detail-task-time'));
+    _syncSearchClearBtn(document.getElementById('detail-task-end-time'));
+}
+function clearDetailTimeInput(inputId) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const picker = document.getElementById(inputId + '-picker');
+    if (picker) picker.classList.add('hidden');
+    input.value = '';
+    _syncDetailTimeClearBtn();
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.focus();
+}
+
 // 任务时间段跨度：仅取实际起止时间；未设置结束时间时按周视图「任务块默认时长」预填
 function getTaskSpanMinutes(task) {
     if (task && task.startTime && task.endTime) {
@@ -1680,9 +1700,11 @@ function saveDetailTimeConfig() {
         const endTimeValue = document.getElementById('detail-task-end-time').value;
         if (endDateValue && endTimeValue && !isAllDay) {
             newEndTime = new Date(`${endDateValue}T${endTimeValue}`).toISOString();
-        } else if (endDateValue) {
+        } else if (endDateValue && isAllDay) {
+            // 全天任务：结束只有日期时归零到当天 00:00，表示全天时间段
             newEndTime = new Date(endDateValue + 'T00:00:00').toISOString();
         }
+        // 开始为时刻且结束时刻为空：不设 endTime（结束日期仅作为待填草稿保留）
     }
 
     if (newEndTime && newStartTime && new Date(newEndTime) < new Date(newStartTime)) {
@@ -3531,6 +3553,9 @@ function setupDateTimeInteractions() {
             if (e.key !== 'Enter') el._detailDateTimeDirty = true;
         });
     });
+
+    // clone 会重建时间输入框，按钮是同级节点被保留；这里按 clone 后的值再同步一次显隐
+    _syncDetailTimeClearBtn();
 }
 
 // 详情栏日期/时间输入框内按回车：把编辑中的输入定稿（合法则写回 value 并派发 change），
@@ -3796,7 +3821,8 @@ function applyDetailInputsToTask(task, options = {}) {
     let newEndTime = null;
     if (endDateValue && endTimeValue && !isAllDay) {
         newEndTime = new Date(`${endDateValue}T${endTimeValue}`).toISOString();
-    } else if (endDateValue) {
+    } else if (endDateValue && isAllDay) {
+        // 全天任务：结束只有日期时归零到当天 00:00；开始为时刻且结束时刻为空则不设 endTime
         newEndTime = new Date(endDateValue + 'T00:00:00').toISOString();
     }
 
@@ -3860,8 +3886,10 @@ function applyDetailInputsToTask(task, options = {}) {
 
         const curEndDateValue = task.endTime ? formatDate(new Date(task.endTime)) : '';
         const curEndTimeValue = (task.endTime && !task.isAllDay) ? _hhmm(task.endTime) : '';
+        // 开始为时刻且结束时刻为空时，结束日期只是待填草稿，不参与等值比较
+        const effectiveEndDateValue = (!isAllDay && !endTimeValue) ? '' : endDateValue;
         const endUnchanged = (!!task.endTime === isTimeRangeMode)
-            && (!isTimeRangeMode || (curEndDateValue === endDateValue && curEndTimeValue === endTimeValue));
+            && (!isTimeRangeMode || (curEndDateValue === effectiveEndDateValue && curEndTimeValue === endTimeValue));
         if (!endUnchanged) {
             if (newEndTime) task.endTime = newEndTime;
             else delete task.endTime;
@@ -4053,7 +4081,7 @@ function renderPlanPanel() {
                     <span class="flex-1 text-sm text-theme-primary truncate min-w-0 group-hover:text-accent transition-colors duration-150">${task.title || '新任务'}</span>
                     <div class="flex items-center gap-1.5 flex-shrink-0 text-xs text-theme-secondary whitespace-nowrap">
                         ${listName ? `<span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background-color: ${listColor}"></span></span>` : ''}
-                        ${timeDisplay ? `<span><i class="fas fa-clock mr-0.5"></i>${timeDisplay}</span>` : ''}
+                        ${timeDisplay ? `<span>${timeDisplay}</span>` : ''}
                     </div>
                 </div>
             `;
@@ -4120,7 +4148,7 @@ function syncDetailTimeInputsToTask(task) {
         const endTimeValue = document.getElementById('detail-task-end-time').value;
         if (endDateValue && endTimeValue && !isAllDay) {
             task.endTime = new Date(`${endDateValue}T${endTimeValue}`).toISOString();
-        } else if (endDateValue) {
+        } else if (endDateValue && isAllDay) {
             task.endTime = new Date(endDateValue + 'T00:00:00').toISOString();
         } else {
             delete task.endTime;
@@ -4268,6 +4296,7 @@ function toggleDetailListPicker() {
 }
 
 function updateDetailTimeBtnText() {
+    _syncDetailTimeClearBtn();
     const dateEl = document.getElementById('detail-task-date');
     const timeEl = document.getElementById('detail-task-time');
     const endContainer = document.getElementById('detail-end-time-container');
@@ -6887,28 +6916,32 @@ function _cancelDetailThrottledRenders() {
 }
 
 function setupWriteModeAutoSave() {
-    if (_writeModeAutoSaveBound) return;
     const title = document.getElementById('detail-task-title');
     const notes = document.getElementById('detail-task-notes');
     if (!title || !notes) return;
-    const onEdit = function () { scheduleWriteModeAutoSave(); };
-    title.addEventListener('input', onEdit);
-    notes.addEventListener('input', onEdit);
-    // 人员功能：Markdown 关闭时描述/备注为原始 textarea，绑定同一套 @ 候选钩子
-    // （Markdown 开启时走行级编辑器钩子，此处隐藏 textarea 不会被用户输入触发）
-    if (typeof bindPeopleRawTextarea === 'function') {
-        bindPeopleRawTextarea(notes);
-        bindPeopleRawTextarea(document.getElementById('detail-task-description'));
+    if (!_writeModeAutoSaveBound) {
+        const onEdit = function () { scheduleWriteModeAutoSave(); };
+        title.addEventListener('input', onEdit);
+        notes.addEventListener('input', onEdit);
+        // 人员功能：Markdown 关闭时描述/备注为原始 textarea，绑定同一套 @ 候选钩子
+        // （Markdown 开启时走行级编辑器钩子，此处隐藏 textarea 不会被用户输入触发）
+        if (typeof bindPeopleRawTextarea === 'function') {
+            bindPeopleRawTextarea(notes);
+            bindPeopleRawTextarea(document.getElementById('detail-task-description'));
+        }
+        _writeModeAutoSaveBound = true;
     }
-    // 时间类属性变化后同样触发防抖保存（离散操作，渲染立即，不走节流）
+    // 时间类属性变化后同样触发防抖保存（离散操作，渲染立即，不走节流）。
+    // ⚠️ setupDateTimeInteractions() 每次打开详情面板都会 clone 开始日期/时间输入框，
+    // 旧节点上的监听随之丢失；按当前节点补绑并以节点标记防重复，避免二次打开后改时间不落盘。
     ['detail-task-date', 'detail-task-time', 'detail-task-end-date', 'detail-task-end-time'].forEach(function (id) {
         const el = document.getElementById(id);
-        if (!el) return;
+        if (!el || el._detailAutoSaveBound) return;
         el.addEventListener('change', function () {
             scheduleWriteModeAutoSave(true);
         });
+        el._detailAutoSaveBound = true;
     });
-    _writeModeAutoSaveBound = true;
 }
 
 function syncDetailWriteModeUI() {

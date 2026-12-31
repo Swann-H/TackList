@@ -439,7 +439,7 @@ function quadrantCompactTaskHtml(task, key, cfg) {
                 ${typeof renderRecurringTaskBadge === 'function' ? renderRecurringTaskBadge(task) : ''}
                 ${stagBadge}
             </div>
-            ${timeDisplay ? `<span class="flex-shrink-0 text-xs ${timeTextClass} whitespace-nowrap" style="min-width: 50px; text-align: right;"><i class="fas fa-clock mr-1"></i>${timeDisplay}</span>` : ''}
+            ${timeDisplay ? `<span class="flex-shrink-0 text-xs ${timeTextClass} whitespace-nowrap" style="text-align: right;">${timeDisplay}</span>` : ''}
         </div>
     `;
 }
@@ -455,7 +455,7 @@ function renderQuadrantView(container) {
             title: '重要且紧急',
             color: 'red',
             tasks: sortTasksByCompletion(filteredTasks.filter(t => t.important && t.urgent)),
-            icon: 'fa-exclamation-triangle'
+            icon: 'fa-gavel'
         },
         'important-not-urgent': {
             title: '重要不紧急',
@@ -467,13 +467,13 @@ function renderQuadrantView(container) {
             title: '紧急不重要',
             color: 'yellow',
             tasks: sortTasksByCompletion(filteredTasks.filter(t => !t.important && t.urgent)),
-            icon: 'fa-clock'
+            icon: 'fa-bolt'
         },
         'not-urgent-not-important': {
             title: '不重要不紧急',
             color: 'gray',
             tasks: sortTasksByCompletion(filteredTasks.filter(t => !t.important && !t.urgent)),
-            icon: 'fa-circle'
+            icon: 'fa-feather'
         }
     };
 

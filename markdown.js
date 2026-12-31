@@ -1015,6 +1015,9 @@ function _mdBindTypeToReplaceKeys() {
         e.stopPropagation();
         const from = Math.min(a, b);
         const to = Math.max(a, b);
+        // 撤销支持：把键入替换前的源文与选区压入格式撤销栈（与格式操作同通道），
+        // 否则程序化拼接 + 重渲染会丢弃 textarea 原生撤销历史，Ctrl+Z 无从撤销
+        if (typeof _mfPushHistory === 'function') _mfPushHistory(from, to, 'rendered');
         _mdEditor.source = _mdEditor.source.slice(0, from) + replace + _mdEditor.source.slice(to);
         _mdEditor.emptyPad = 0;
         _mdSyncHiddenTextarea();
@@ -1023,6 +1026,67 @@ function _mdBindTypeToReplaceKeys() {
         _mdEditor.blocks = mdParseBlocks(_mdEditor.source);
         _mdRenderAll();
         _mdRerenderGlass();
+        if (typeof _mfNoteExternalSourceChange === 'function') _mfNoteExternalSourceChange();
+        // 落到插入点所在的块继续编辑（插入点恰在块边界时取其起始块）
+        const block = _mdEditor.blocks.find(function (x) { return pos > x.start && pos <= x.end; })
+            || _mdEditor.blocks.find(function (x) { return x.start === pos; });
+        if (block) {
+            _mdActivateBlockAt(block.start, Math.max(0, Math.min(pos - block.start, block.raw.length)));
+        } else {
+            _mdStartEmptyBlock();
+        }
+    }, true);
+}
+
+// 渲染态划选后 Ctrl+V = 用剪贴板纯文本替换所选（与键入替换、常规编辑器一致）。
+// 渲染态选区落在非可编辑 DOM 上，浏览器原生粘贴不会发生（paste 目标非可编辑元素），
+// 这里在 document 捕获阶段接管：把选区两端反推回整篇源码偏移，源码上拼接替换，
+// 再重渲染并落到插入点所在块继续编辑。守卫条件与 _mdBindTypeToReplaceKeys 完全同口径。
+let _mdPasteReplaceBound = false;
+function _mdBindPasteReplaceKeys() {
+    if (_mdPasteReplaceBound) return;
+    _mdPasteReplaceBound = true;
+    document.addEventListener('paste', function (e) {
+        if (!_mdEditor.target || _mdEditor.readOnly) return;
+        if (_mdEditor.activeTextarea) return; // 块编辑态内选区由 textarea 原生粘贴替换（含附件图片）
+        const el = _mdEditorEl();
+        if (!el || el.classList.contains('hidden')) return;
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+        if (!el.contains(sel.anchorNode) || !el.contains(sel.focusNode)) return;
+        // 事件目标是其它可编辑元素（输入框/textarea/contenteditable）：用户正在那里粘贴，
+        // 编辑器里残留的划选不接管，放行原生粘贴
+        const tgt = e.target;
+        if (tgt && tgt !== document && tgt !== document.body) {
+            const tag = (tgt.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || tgt.isContentEditable) return;
+        }
+        const cd = e.clipboardData;
+        if (!cd || !cd.getData) return;
+        const text = mdNormalizeSource(cd.getData('text/plain') || '');
+        // 剪贴板含文件且无纯文本（截图等）时不接管：渲染态没有插入光标，不做图片粘贴
+        if (!text && cd.items && Array.prototype.some.call(cd.items, function (it) {
+            return it.kind === 'file';
+        })) return;
+        const a = _mdSourceOffsetFromSelectionPoint(sel.anchorNode, sel.anchorOffset);
+        const b = _mdSourceOffsetFromSelectionPoint(sel.focusNode, sel.focusOffset);
+        if (a == null || b == null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const from = Math.min(a, b);
+        const to = Math.max(a, b);
+        // 撤销支持：把粘贴前的源文与选区压入格式撤销栈（与格式操作同通道），
+        // 否则程序化拼接 + 重渲染会丢弃 textarea 原生撤销历史，Ctrl+Z 无从撤销
+        if (typeof _mfPushHistory === 'function') _mfPushHistory(from, to, 'rendered');
+        _mdEditor.source = _mdEditor.source.slice(0, from) + text + _mdEditor.source.slice(to);
+        _mdEditor.emptyPad = 0;
+        _mdSyncHiddenTextarea();
+        _mdScheduleSave();
+        const pos = from + text.length;
+        _mdEditor.blocks = mdParseBlocks(_mdEditor.source);
+        _mdRenderAll();
+        _mdRerenderGlass();
+        if (typeof _mfNoteExternalSourceChange === 'function') _mfNoteExternalSourceChange();
         // 落到插入点所在的块继续编辑（插入点恰在块边界时取其起始块）
         const block = _mdEditor.blocks.find(function (x) { return pos > x.start && pos <= x.end; })
             || _mdEditor.blocks.find(function (x) { return x.start === pos; });
@@ -1039,6 +1103,7 @@ function _mdBindEditorEvents(el) {
     _mdSelectAllArmed = false;
     _mdBindSelectAllKeys();
     _mdBindTypeToReplaceKeys();
+    _mdBindPasteReplaceKeys();
     el.addEventListener('mousedown', function (e) {
         if (e.button !== 0) return;
         const img = e.target.closest('.md-img');
@@ -2131,7 +2196,7 @@ function renderMarkdownHelpContent() {
             ['Ctrl+B / Ctrl+I', '加粗 / 斜体'],
             ['Ctrl+Shift+X / Ctrl+E', '删除线 / 行内代码'],
             ['Ctrl+K', '插入或编辑链接'],
-            ['Ctrl+Z / Ctrl+Y', '撤销 / 重做格式操作']
+            ['Ctrl+Z / Ctrl+Y', '撤销 / 重做格式、粘贴与键入替换']
         ]]
     ];
     let html = '';

@@ -722,6 +722,8 @@ function openSettingsModal() {
     document.getElementById('settings-show-sidebar-extras').checked = settings.showSidebarExtras !== false;
     document.getElementById('settings-easter-egg').checked = settings.easterEggEnabled !== false;
     document.getElementById('settings-cmd-remove-time').checked = settings.cmdRemoveTimeText !== false;
+    const _cmdOpenDetailEl = document.getElementById('settings-cmd-open-detail');
+    if (_cmdOpenDetailEl) _cmdOpenDetailEl.checked = settings.cmdOpenDetailAfterCreate !== false;
     // 模糊时间偏好（命令面板输入模糊时段词/相对词的偏好时间）
     (function () {
         const prefs = settings.commandTimePrefs || {};
@@ -1855,6 +1857,8 @@ function saveSettings(silent) {
     settings.showSidebarExtras = document.getElementById('settings-show-sidebar-extras').checked;
     settings.easterEggEnabled = document.getElementById('settings-easter-egg').checked;
     settings.cmdRemoveTimeText = document.getElementById('settings-cmd-remove-time').checked;
+    const _cmdOpenDetailEl = document.getElementById('settings-cmd-open-detail');
+    settings.cmdOpenDetailAfterCreate = _cmdOpenDetailEl ? _cmdOpenDetailEl.checked : true;
     // 模糊时间偏好（硬约束截断：超出区间自动夹到边界）
     (function () {
         const ranges = { morning:[360,720], noon:[690,810], afternoon:[720,1080], evening:[1080,1440] };

@@ -3393,26 +3393,30 @@ const BUILTIN_PALETTES = {
             border: '#374151'
         }
     },
+    // 春野 / 夕照：仅强调色组（accent 系）带各自色相；中性面全套（bgPrimary / bgSecondary /
+    // bgTertiary / textPrimary / textSecondary / textMuted / border）与星夜一致，避免同一个
+    // 组件（如详情栏「设置时间」底色）在不同配色下从灰底跳成绿/黄底。
+    // ⚠️ 改中性面时须三套同步；bgTertiaryRgb / bgPrimaryRgb / bgSecondaryRgb 供背景图模式毛玻璃使用。
     green: {
         light: {
             accent: '#10B981', accentHover: '#059669',
             accentSecondary: '#34D399', accentBg: '#ecfdf5', accentBgStrong: '#d1fae5',
             accentTextDark: '#059669', accentLight: '#34D399',
-            bgPrimary: '#f8faf9', bgPrimaryRgb: '248,250,249',
+            bgPrimary: '#f9fafb', bgPrimaryRgb: '249,250,251',
             bgSecondary: '#ffffff', bgSecondaryRgb: '255,255,255',
-            bgTertiary: '#dcfce7', bgTertiaryRgb: '220,252,231',
-            textPrimary: '#06341e', textSecondary: '#4b5563', textMuted: '#6b7280',
-            border: '#bbf7d0'
+            bgTertiary: '#f3f4f6', bgTertiaryRgb: '243,244,246',
+            textPrimary: '#111827', textSecondary: '#6b7280', textMuted: '#78716c',
+            border: '#e5e7eb'
         },
         dark: {
             accent: '#10B981', accentHover: '#059669',
             accentSecondary: '#34D399', accentBg: 'rgba(16,185,129,0.15)', accentBgStrong: 'rgba(16,185,129,0.25)',
             accentTextDark: '#6ee7b7', accentLight: '#6ee7b7',
-            bgPrimary: '#0f1411', bgPrimaryRgb: '15,20,17',
-            bgSecondary: '#182722', bgSecondaryRgb: '24,39,34',
-            bgTertiary: '#23322c', bgTertiaryRgb: '35,50,44',
-            textPrimary: '#ecfdf5', textSecondary: '#a7f3d0', textMuted: '#6ee7b7',
-            border: '#23322c'
+            bgPrimary: '#111827', bgPrimaryRgb: '17,24,39',
+            bgSecondary: '#1f2937', bgSecondaryRgb: '31,41,55',
+            bgTertiary: '#374151', bgTertiaryRgb: '55,65,81',
+            textPrimary: '#f9fafb', textSecondary: '#d1d5db', textMuted: '#a8a29e',
+            border: '#374151'
         }
     },
     amber: {
@@ -3420,21 +3424,21 @@ const BUILTIN_PALETTES = {
             accent: '#F59E0B', accentHover: '#D97706',
             accentSecondary: '#FBBF24', accentBg: '#FEF3C7', accentBgStrong: '#FDE68A',
             accentTextDark: '#B45309', accentLight: '#FBBF24',
-            bgPrimary: '#faf9f5', bgPrimaryRgb: '250,249,245',
+            bgPrimary: '#f9fafb', bgPrimaryRgb: '249,250,251',
             bgSecondary: '#ffffff', bgSecondaryRgb: '255,255,255',
-            bgTertiary: '#FEF3C7', bgTertiaryRgb: '254,243,199',
-            textPrimary: '#451A03', textSecondary: '#57534E', textMuted: '#92400E',
-            border: '#FDE68A'
+            bgTertiary: '#f3f4f6', bgTertiaryRgb: '243,244,246',
+            textPrimary: '#111827', textSecondary: '#6b7280', textMuted: '#78716c',
+            border: '#e5e7eb'
         },
         dark: {
             accent: '#FBBF24', accentHover: '#FCD34D',
             accentSecondary: '#F59E0B', accentBg: 'rgba(245,158,11,0.15)', accentBgStrong: 'rgba(245,158,11,0.25)',
             accentTextDark: '#FCD34D', accentLight: '#FCD34D',
-            bgPrimary: '#14110a', bgPrimaryRgb: '20,17,10',
-            bgSecondary: '#261D0A', bgSecondaryRgb: '38,29,10',
-            bgTertiary: '#322510', bgTertiaryRgb: '50,37,16',
-            textPrimary: '#FEF3C7', textSecondary: '#FCD34D', textMuted: '#FBBF24',
-            border: '#322510'
+            bgPrimary: '#111827', bgPrimaryRgb: '17,24,39',
+            bgSecondary: '#1f2937', bgSecondaryRgb: '31,41,55',
+            bgTertiary: '#374151', bgTertiaryRgb: '55,65,81',
+            textPrimary: '#f9fafb', textSecondary: '#d1d5db', textMuted: '#a8a29e',
+            border: '#374151'
         }
     }
 };

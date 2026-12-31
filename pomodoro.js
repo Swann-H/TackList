@@ -490,9 +490,9 @@ function _syncPomodoroRightPane() {
         _syncPomodoroRightTitle();
 
         const taskId = pomodoroState.currentTaskId;
-        const task = taskId ? tasks.find(t => t.id === taskId) : null;
+        const task = taskId ? tasks.find(t => t.id === taskId && !t.deletedAt) : null;
         if (!task) {
-            // 未关联任务（一般专注）或关联任务已被删除 → 空态页
+            // 未关联任务（一般专注）或关联任务已被删除（含移入回收站）→ 空态页
             _unmountDetailFromRight(false);
             rightPanel.classList.add('pt-detail-empty');
             _pomoEnterFx(emptyEl, 'fade-in');
@@ -1353,15 +1353,16 @@ function renderPomodoroTaskList(onClickFn, currentTaskId) {
         const getTaskTime = (t) => t.startTime ? new Date(t.startTime).getTime() : (t.dueDate ? new Date(t.dueDate).getTime() : 0);
         const hasTime = (t) => !!(t.startTime || t.dueDate);
 
-        const timedIncompleteTasks = tasks.filter(t => !t.completed && hasTime(t))
+        // FR-02：回收站任务（task.deletedAt 非空）不进入专注任务推荐列表
+        const timedIncompleteTasks = tasks.filter(t => !t.deletedAt && !t.completed && hasTime(t))
             .sort((a, b) => getTaskTime(a) - getTaskTime(b));
-        const untimedIncompleteTasks = tasks.filter(t => !t.completed && !hasTime(t))
+        const untimedIncompleteTasks = tasks.filter(t => !t.deletedAt && !t.completed && !hasTime(t))
             .sort((a, b) => {
                 const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
                 const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
                 return aTime - bTime;
             });
-        const completedTasks = tasks.filter(t => t.completed)
+        const completedTasks = tasks.filter(t => !t.deletedAt && t.completed)
             .sort((a, b) => {
                 const aTime = a.completedAt ? new Date(a.completedAt).getTime() : (a.createdAt ? new Date(a.createdAt).getTime() : 0);
                 const bTime = b.completedAt ? new Date(b.completedAt).getTime() : (b.createdAt ? new Date(b.createdAt).getTime() : 0);
@@ -1392,7 +1393,7 @@ function renderPomodoroTaskList(onClickFn, currentTaskId) {
 
         // 当前关联任务若不在列表中（如已完成被挤出），置顶固定展示，保证选中态始终可见
         if (currentTaskId && !visibleTasks.some(t => t.id === currentTaskId)) {
-            const currentTask = tasks.find(t => t.id === currentTaskId);
+            const currentTask = tasks.find(t => t.id === currentTaskId && !t.deletedAt);
             if (currentTask) {
                 pinnedTaskId = currentTaskId;
                 visibleTasks = [currentTask, ...visibleTasks];
@@ -1572,7 +1573,8 @@ function updatePomodoroTaskButton() {
     const hideListBadge = () => { if (listBadge) listBadge.classList.add('hidden'); };
 
     if (pomodoroState.currentTaskId) {
-        const task = tasks.find(t => t.id === pomodoroState.currentTaskId);
+        // 回收站任务（deletedAt 非空）视同已删除，避免继续展示已移入回收站的关联任务
+        const task = tasks.find(t => t.id === pomodoroState.currentTaskId && !t.deletedAt);
         if (task) {
             selectText.classList.add('hidden');
             currentDisplay.classList.remove('hidden');
@@ -1834,7 +1836,7 @@ function isPomodoroRunning() {
 // 辅助：开始新专注前检查关联任务，若已完成或被删除则退回"一般专注"
 function clearCompletedTaskBinding() {
     if (pomodoroState.currentTaskId) {
-        const task = tasks.find(t => t.id === pomodoroState.currentTaskId);
+        const task = tasks.find(t => t.id === pomodoroState.currentTaskId && !t.deletedAt);
         if (!task || task.completed) {
             pomodoroState.currentTaskId = null;
             // 关联被动消失（任务已完成/被删除）→ 右栏切回专注概况

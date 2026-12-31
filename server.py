@@ -39,7 +39,7 @@ except Exception:
     summary_export = None
 
 PORT = 14438
-APP_VERSION = '11.8.7'  # 发版时与 tag 同步修改；/api/version 与升级检查均以此为准
+APP_VERSION = '11.8.8'  # 发版时与 tag 同步修改；/api/version 与升级检查均以此为准
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(DIRECTORY, 'data.json')
 LOCK_FILE = os.path.join(DIRECTORY, '.data.lock')
@@ -3551,7 +3551,8 @@ def cleanup_notified_ids():
 # ==================== 版本检查与升级 ====================
 # 在线版：服务端访问 Gitee Release（GitHub 兜底）→ 下载源码归档 → 覆盖程序文件。
 # 离线版：前端上传 zip/tar → 服务端安全解压 → 覆盖程序文件。
-# 两者共用 _apply_update_package；用户数据与运行态文件一律不覆盖，升级前备份程序文件。
+# 两者共用 _apply_update_package；用户数据与运行态文件一律不覆盖（holiday_data.json 例外：
+# 仅在升级成功后按「增量新增」补入新年份/新日期，见 _merge_update_holiday_data）。
 UPDATE_GITEE_REPO = 'swann-h/TackList'
 UPDATE_GITHUB_REPO = 'Swann-H/TackList'
 UPDATE_CHECK_TTL = 600  # 检查结果缓存 10 分钟，避免频繁打开关于页打爆 Gitee API
@@ -3924,6 +3925,96 @@ def _iter_update_files(root):
             yield rel
 
 
+def _normalize_holiday_year(year_data):
+    """只取 holidays / workdays 两个映射，过滤非法键与空名称。"""
+    out = {'holidays': {}, 'workdays': {}}
+    if not isinstance(year_data, dict):
+        return out
+    for kind in ('holidays', 'workdays'):
+        src = year_data.get(kind)
+        if isinstance(src, dict):
+            out[kind] = {
+                md: name for md, name in src.items()
+                if isinstance(md, str) and isinstance(name, str) and name
+            }
+    return out
+
+
+def _merge_update_holiday_data(root):
+    """升级包内 holiday_data.json 含新增节假日/调休时，以增量新增方式写入本地文件。
+
+    口径：已存在的年份/日期一律保留本地值（用户编辑优先），只补本地缺失的年份与
+    MM-DD 条目；同一日期不能因增量合并变成既放假又调休。无新增时完全不写盘。
+    返回本次新增条目数；异常只记日志，不阻断主升级流程。
+    """
+    pkg_file = os.path.join(root, 'holiday_data.json')
+    if not os.path.isfile(pkg_file):
+        return 0
+    holiday_file = os.path.join(DIRECTORY, 'holiday_data.json')
+    try:
+        with open(pkg_file, 'r', encoding='utf-8') as f:
+            pkg = json.load(f)
+        if not isinstance(pkg, dict):
+            return 0
+        local = {}
+        if os.path.isfile(holiday_file):
+            try:
+                with open(holiday_file, 'r', encoding='utf-8') as f:
+                    local = json.load(f)
+            except Exception:
+                # 本地文件损坏：先留一份供人工恢复，再以空基线接受包内数据
+                try:
+                    shutil.copy2(holiday_file, holiday_file + '.corrupt-' + time.strftime('%Y%m%d-%H%M%S'))
+                except OSError:
+                    pass
+                local = {}
+        if not isinstance(local, dict):
+            local = {}
+
+        result = dict(local)
+        added = 0
+        for year, year_data in pkg.items():
+            if not isinstance(year, str) or year.startswith('_'):
+                continue
+            pyd = _normalize_holiday_year(year_data)
+            lyd = result.get(year)
+            if not isinstance(lyd, dict):
+                result[year] = pyd
+                added += len(pyd['holidays']) + len(pyd['workdays'])
+                continue
+            for kind, other in (('holidays', 'workdays'), ('workdays', 'holidays')):
+                lmap = lyd.get(kind)
+                if not isinstance(lmap, dict):
+                    lmap = {}
+                    lyd[kind] = lmap
+                other_map = lyd.get(other)
+                other_keys = other_map if isinstance(other_map, dict) else {}
+                for md, name in pyd[kind].items():
+                    if md in lmap or md in other_keys:
+                        continue
+                    lmap[md] = name
+                    added += 1
+
+        if added == 0:
+            return 0
+        tmp = holiday_file + '.tacklist-update-tmp'
+        try:
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(result, f, ensure_ascii=False, indent=4)
+            os.replace(tmp, holiday_file)
+        finally:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+        print('[update] holiday_data.json merged %d new entries' % added)
+        return added
+    except Exception as e:
+        print('[update] holiday_data.json incremental merge failed: %s' % str(e))
+        return 0
+
+
 def _cleanup_upgrade_backups(keep=5):
     if not os.path.isdir(BACKUP_DIR):
         return
@@ -3937,7 +4028,10 @@ def _cleanup_upgrade_backups(keep=5):
 
 
 def _apply_update_package(root, target_version):
-    """覆盖程序文件；失败时用本次备份自动回滚。返回 (备份目录, 覆盖文件数)。"""
+    """覆盖程序文件，并增量写入更新包中的节假日/调休数据；失败时用本次备份自动回滚。
+
+    返回 (备份目录, 覆盖文件数, 节假日新增条目数)。
+    """
     safe_tag = re.sub(r'[^0-9A-Za-z._-]', '', target_version or 'unknown')
     backup_name = 'upgrade_%s_%s' % (safe_tag, time.strftime('%Y%m%d-%H%M%S'))
     backup_dir = os.path.join(BACKUP_DIR, backup_name)
@@ -4011,6 +4105,8 @@ def _apply_update_package(root, target_version):
         except OSError:
             pass
         raise
+    # 程序文件覆盖成功后，再增量写入更新包内的节假日/调休（回滚路径不会走到这里）
+    holiday_added = _merge_update_holiday_data(root)
     # 清掉旧的 server.pyc，避免将来某次源码 mtime/大小恰好相同时复用旧字节码
     try:
         pycache = os.path.join(DIRECTORY, '__pycache__')
@@ -4021,7 +4117,7 @@ def _apply_update_package(root, target_version):
     except OSError:
         pass
     _cleanup_upgrade_backups()
-    return backup_dir, file_count
+    return backup_dir, file_count, holiday_added
 
 
 def _spawn_update_watchdog():
@@ -5494,7 +5590,7 @@ class TodoHandler(BaseHTTPRequestHandler):
                         root = _find_update_root(extract_dir)
                         _validate_update_package(root)
                         package_version = _read_package_version(root) or info.get('version') or ''
-                        backup_dir, file_count = _apply_update_package(root, package_version)
+                        backup_dir, file_count, holiday_added = _apply_update_package(root, package_version)
                     except Exception as e:
                         self.send_error_json('升级失败：%s' % str(e), 500)
                         return
@@ -5503,6 +5599,7 @@ class TodoHandler(BaseHTTPRequestHandler):
                         'from': APP_VERSION,
                         'to': package_version,
                         'files': file_count,
+                        'holidayAdded': holiday_added,
                         'backup': os.path.basename(backup_dir),
                         'previousStart': SERVER_STARTED_AT,
                     })
@@ -5573,7 +5670,7 @@ class TodoHandler(BaseHTTPRequestHandler):
                             self.send_error_json(
                                 '更新包版本 v%s 低于当前版本 v%s，已拒绝降级' % (package_version, APP_VERSION), 409)
                             return
-                        backup_dir, file_count = _apply_update_package(root, package_version)
+                        backup_dir, file_count, holiday_added = _apply_update_package(root, package_version)
                     except Exception as e:
                         self.send_error_json('升级失败：%s' % str(e), 500)
                         return
@@ -5582,6 +5679,7 @@ class TodoHandler(BaseHTTPRequestHandler):
                         'from': APP_VERSION,
                         'to': package_version,
                         'files': file_count,
+                        'holidayAdded': holiday_added,
                         'backup': os.path.basename(backup_dir),
                         'previousStart': SERVER_STARTED_AT,
                     })

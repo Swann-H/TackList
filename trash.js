@@ -299,7 +299,7 @@ function _renderTrashList() {
                 (rel ? '<span class="flex items-center gap-1 text-theme-muted"><i class="fas fa-trash"></i>' + rel + '</span>' : '') +
                 (remainLabel ? '<span class="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 text-[11px] leading-none">' + remainLabel + '</span>' : '') +
             '</div>' +
-            (timeDisplay ? '<span class="flex-shrink-0 text-xs ' + timeTextClass + ' whitespace-nowrap" style="min-width: 50px; text-align: right;"><i class="fas fa-clock mr-1"></i>' + timeDisplay + '</span>' : '') +
+            (timeDisplay ? '<span class="flex-shrink-0 text-xs ' + timeTextClass + ' whitespace-nowrap" style="text-align: right;">' + timeDisplay + '</span>' : '') +
             // 右侧操作图标：还原 / 永久删除（两段式确认；悬浮仅图标变浅，确认态图标变绿/红、无闪烁动画）
             '<button onclick="event.stopPropagation(); requestRestoreTrashTask(\'' + task.id + '\')" ' +
                 'class="flex-shrink-0 w-8 h-8 flex items-center justify-center transition ' +

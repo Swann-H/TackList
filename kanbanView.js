@@ -344,7 +344,7 @@ function renderKanbanCard(task, showDetails, showFocusButton) {
     const colors = getQuadrantColorClass(task);
     const meta = `
         ${typeof renderRecurringTaskBadge === 'function' ? renderRecurringTaskBadge(task) : ''}
-        ${timeDisplay ? `<span class="${timeTextClass} flex items-center gap-1 whitespace-nowrap"><i class="far fa-clock"></i>${timeDisplay}</span>` : ''}
+        ${timeDisplay ? `<span class="${timeTextClass} whitespace-nowrap">${timeDisplay}</span>` : ''}
         ${focusMinutes > 0 ? `<span class="flex items-center gap-1 text-red-500/90 whitespace-nowrap"><i class="fas fa-stopwatch"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
         ${renderTaskProgressBadge(task.progress, { extraClass: 'text-accent whitespace-nowrap' })}`;
     return `
@@ -1301,7 +1301,8 @@ function deleteKanbanList(listId) {
     const list = getList(listId);
     if (!list) return;
     if (list.isFolder) { showToast('请到侧边栏删除清单集', 'warning'); return; }
-    const taskCount = tasks.filter(t => t.listId === listId).length;
+    // FR-02：回收站任务不计入清单任务数（删除清单时回收站任务保留在回收站，不随清单清除）
+    const taskCount = tasks.filter(t => t.listId === listId && !t.deletedAt).length;
     openKanbanListDeleteChoice(listId, list.name, taskCount);
 }
 
@@ -1338,8 +1339,9 @@ function doDeleteList(listId, listName, moveToDefault) {
     if (moveToDefault) {
         tasks.forEach(t => { if (t.listId === listId) { t.listId = 'default'; t.groupId = null; } });
     } else {
+        // FR-02：回收站任务不随清单删除而被永久清除（留在回收站，还原时若原清单已不存在则回落默认清单）
         for (let i = tasks.length - 1; i >= 0; i--) {
-            if (tasks[i].listId === listId) tasks.splice(i, 1);
+            if (tasks[i].listId === listId && !tasks[i].deletedAt) tasks.splice(i, 1);
         }
     }
     lists = lists.filter(l => l.id !== listId);

@@ -839,7 +839,7 @@ function buildTaskListItemHtml(task, useShortTime, opts) {
                 ${listName ? `<span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background-color: ${listColor}"></span><span class="hidden sm:inline">${listName}</span></span>` : ''}
                 ${typeof renderRecurringTaskBadge === 'function' ? renderRecurringTaskBadge(task) : ''}
             </div>
-            ${timeDisplay ? `<span class="flex-shrink-0 text-xs ${timeTextClass} whitespace-nowrap" style="min-width: 50px; text-align: right;"><i class="fas fa-clock mr-1"></i>${timeDisplay}</span>` : ''}
+            ${timeDisplay ? `<span class="flex-shrink-0 text-xs ${timeTextClass} whitespace-nowrap" style="text-align: right;">${timeDisplay}</span>` : ''}
         </div>
     `;
 }

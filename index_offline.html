@@ -3008,6 +3008,12 @@
             -webkit-appearance: none;
             appearance: none;
         }
+        /* 任务详情栏日期输入改用自定义快捷日期选择器：隐藏原生日历图标，
+           同时去掉其「显示日期选择器」悬浮提示；不影响其它依赖原生选择器的日期输入 */
+        #task-detail-panel input[type="date"]::-webkit-calendar-picker-indicator {
+            display: none;
+            -webkit-appearance: none;
+        }
         /* 子任务长按拖拽：按住 300ms 的进度线（scaleX 动画走合成层，不触发重排）。
            引导线本身由 tasks.js 延迟 SUBTASK_HOLD_HINT_DELAY_MS(150ms) 才挂类，
            故填充时长 = 长按阈值 − 延迟（由 tasks.js 写入 --subtask-hold-anim-ms，默认值同值兜底），
@@ -6228,6 +6234,7 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                     </div>
                     <div class="relative" data-page-node-id="ZMNAIkRhBTiUjmxDKmGoNq">
                         <input type="time" id="detail-task-time" class="w-full px-2 py-1.5 text-sm border border-theme rounded-lg text-theme-secondary cursor-pointer" onclick="openTimePicker(this, 'detail-task-time-picker')" data-page-node-id="PptiYcBUzVIEwkXwfusRjb">
+                        <button type="button" id="search-clear-detail-task-time" class="search-clear-btn hidden" aria-label="清除时间（转为全天）" onmousedown="event.preventDefault()" onclick="clearDetailTimeInput('detail-task-time')"><i class="fas fa-xmark text-xs"></i></button>
                         <div id="detail-task-time-picker" class="hidden absolute left-0 right-0 mt-1 bg-theme-tertiary rounded-lg border border-theme z-20 shadow-lg max-h-48 overflow-y-auto" data-page-node-id="1bnBeJEh1WEUiYZOE7SYZx"></div>
                     </div>
                 </div>
@@ -6238,6 +6245,7 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                     </div>
                     <div class="relative" data-page-node-id="G7P6QSVsJUEtGK2lOKXj9N">
                         <input type="time" id="detail-task-end-time" class="w-full px-2 py-1.5 text-sm border border-theme rounded-lg text-theme-secondary cursor-pointer" onclick="openTimePicker(this, 'detail-task-end-time-picker')" data-page-node-id="Qbl5QNZz7I6cxP5FpmPL6C">
+                        <button type="button" id="search-clear-detail-task-end-time" class="search-clear-btn hidden" aria-label="清除结束时间" onmousedown="event.preventDefault()" onclick="clearDetailTimeInput('detail-task-end-time')"><i class="fas fa-xmark text-xs"></i></button>
                         <div id="detail-task-end-time-picker" class="hidden absolute left-0 right-0 mt-1 bg-theme-tertiary rounded-lg border border-theme z-20 shadow-lg max-h-48 overflow-y-auto" data-page-node-id="TLdm4UhAfUAuBILFqwU0wC"></div>
                     </div>
                 </div>
@@ -7454,6 +7462,15 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                                     <div class="ui-switch" data-page-node-id="INGS6U79WrZg6KxgzEv489"></div>
                                 </label>
                             </div>
+                            <div class="flex items-center justify-between">
+                                <div class="min-w-0 pr-3">
+                                    <label class="text-sm font-medium text-theme-primary">添加任务后打开任务详情</label>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                                    <input type="checkbox" id="settings-cmd-open-detail" class="sr-only peer" checked>
+                                    <div class="ui-switch"></div>
+                                </label>
+                            </div>
                             <!-- 模糊时间偏好：模糊时段词/相对词的偏好时间 -->
                             <div class="pt-1 space-y-3">
                                 <div>
@@ -7825,7 +7842,7 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
                             <div id="about-version-card" class="flex items-center gap-3 p-4 border border-theme rounded-lg bg-theme-tertiary transition">
                                 <i class="fas fa-calendar-check text-accent text-3xl"></i>
                                 <div class="flex-1 min-w-0">
-                                    <p class="text-base font-semibold text-theme-primary">TackList <span id="app-version-text">v11.8.4</span></p>
+                                    <p class="text-base font-semibold text-theme-primary">TackList <span id="app-version-text">v11.8.8</span></p>
                                     <p class="text-sm text-theme-secondary">日程管理</p>
                                     <p id="update-status-text" class="hidden text-xs text-theme-muted mt-1"></p>
                                     <input type="file" id="offline-update-input" class="hidden" accept=".zip,.tar,.tar.gz,.tgz">
@@ -8247,6 +8264,9 @@ body.detail-write-mode #detail-notes-md-editor .md-h3 { font-size: 1.25em; }
             color: var(--text-muted); transition: color 0.15s, background-color 0.15s;
         }
         .search-clear-btn:hover { color: var(--text-primary); background-color: var(--bg-tertiary); }
+        /* 详情栏开始/结束时间输入框：为右侧清除按钮预留空间（不依赖 JIT 工具类） */
+        #detail-time-menu #detail-task-time,
+        #detail-time-menu #detail-task-end-time { padding-right: 1.75rem; }
         /* 背景图片模式：分区卡片改用毛玻璃区分（半透明底 + 模糊，强度跟随 --bg-blur），不再用实底色；
            纯色模式保持上面的 var(--bg-tertiary)。blur=0（data-blur="off"）时禁模糊并提高不透明度保证可读性。 */
         body.has-bg-image .people-cfg-section {

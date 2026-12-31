@@ -1098,6 +1098,8 @@ const DEFAULT_SETTINGS = {
     snoozeDelay: 15,
     refreshInterval: 30,
     cmdRemoveTimeText: true,
+    // 命令面板添加任务成功后，若当前处于任务相关主视图，自动呼出右栏任务详情（默认开启）
+    cmdOpenDetailAfterCreate: true,
     defaultTaskDate: 'today',
     // 命令面板模糊时间偏好：输入「上午/中午/下午/晚上」等模糊时段词时的偏好时间（分钟数），
     // 以及「稍后/等等/一会儿」等相对词的默认时长（分钟）。时段词带可调区间（硬约束截断）。

@@ -16,6 +16,8 @@
     var _applying = false;
     var _lastCheckFailed = false;
     var _aboutCheckStarted = false;
+    // 升级包若增量写入了节假日/调休新条目，重载前清前端缓存让 init() 从服务端拉取
+    var _holidayUpdated = false;
 
     function _byId(id) {
         return document.getElementById(id);
@@ -241,6 +243,10 @@
                             if (mismatch) showToast('升级未生效，服务可能已回滚到 v' + data.version + '，请查看 server.log', 'warning', 'long');
                             else showToast('升级完成，正在重新加载…', 'success');
                         }
+                        if (!mismatch && _holidayUpdated) {
+                            // 服务端 holiday_data.json 已增量写入新条目；清掉旧缓存，重载后由 loadHolidayData() 重新拉取
+                            try { localStorage.removeItem('holidayData'); } catch (e) {}
+                        }
                         setTimeout(function () { location.reload(); }, 400);
                         return;
                     }
@@ -294,6 +300,7 @@
                 return data;
             });
         }).then(function (data) {
+            _holidayUpdated = !!data.holidayAdded;
             _setStatus('升级完成，正在重启服务…', 'accent');
             if (typeof showToast === 'function') showToast('升级完成，正在重启服务…', 'success');
             _waitForServerAndReload(data.to || _latestInfo.latest, data.previousStart);
@@ -353,6 +360,7 @@
             var data = null;
             try { data = JSON.parse(xhr.responseText); } catch (e) {}
             if (xhr.status >= 200 && xhr.status < 300 && data && data.ok !== false) {
+                _holidayUpdated = !!data.holidayAdded;
                 _setStatus('升级完成，正在重启服务…', 'accent');
                 if (typeof showToast === 'function') showToast('升级完成，正在重启服务…', 'success');
                 _waitForServerAndReload(data.to, data.previousStart);

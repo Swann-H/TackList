@@ -599,8 +599,8 @@ function deleteListInput() {
             return;
         }
 
-        // 普通清单：弹出选择弹窗，让用户决定任务处理方式
-        const taskCount = tasks.filter(t => t.listId === listId).length;
+        // 普通清单：弹出选择弹窗，让用户决定任务处理方式（回收站任务不计入清单任务数）
+        const taskCount = tasks.filter(t => t.listId === listId && !t.deletedAt).length;
         listDeleteConfirming = null;
         editingListId = null;
         renderLists(); // 先关闭编辑表单
@@ -701,7 +701,8 @@ function renderArchivedView(container) {
         const list = lists.find(l => l.id === archivedViewListId);
         if (!list) { archivedViewListId = null; renderView(); return; }
 
-        const listTasks = tasks.filter(t => t.listId === archivedViewListId);
+        // FR-02：回收站任务不进入归档清单任务列表
+        const listTasks = tasks.filter(t => t.listId === archivedViewListId && !t.deletedAt);
 
         container.innerHTML = `
             <div class="archived-view-scroll p-4 h-full overflow-y-auto">
@@ -741,7 +742,7 @@ function renderArchivedView(container) {
                 ${archivedLists.length === 0 ? '<p class="text-theme-muted text-center py-8">没有已归档的清单</p>' : ''}
                 <div class="space-y-2">
                     ${archivedLists.map(list => {
-                        const taskCount = tasks.filter(t => t.listId === list.id).length;
+                        const taskCount = tasks.filter(t => t.listId === list.id && !t.deletedAt).length;
                         return `
                             <div class="flex items-center gap-3 p-3 rounded-lg border border-theme hover:bg-theme-tertiary transition cursor-pointer" onclick="viewArchivedListTasks('${list.id}')">
                                 <span class="w-3 h-3 rounded-full flex-shrink-0 opacity-50" style="background-color: ${list.color}"></span>
@@ -802,7 +803,7 @@ function renderArchivedTaskCard(task) {
             </div>
             <div class="${colors.bg} rounded-r-lg p-3 flex-1 hover:opacity-80 transition" style="border-left: 4px solid ${getTaskBarColor(task, listColor)}; border-top-left-radius: 0; border-bottom-left-radius: 0;">
                 <div class="flex items-center gap-2 text-sm mb-1 text-theme-secondary">
-                    ${timeDisplay ? `<span><i class="fas fa-clock mr-1"></i>${timeDisplay}</span>` : ''}
+                    ${timeDisplay ? `<span>${timeDisplay}</span>` : ''}
                     ${listName ? `<span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background-color: ${listColor}"></span>${listName}</span>` : ''}
                     ${renderTagCapsules(task, 'auto', 'right')}
                     ${focusMinutes > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-stopwatch text-red-500"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
@@ -1586,7 +1587,7 @@ function renderTags() {
         // 排序落点（插入到当前标签之前）
         appendFlatGap(container, i, () => { if (draggingTagId) doReorderTags(draggingTagId, i); draggingTagId = null; });
 
-        const uncompletedCount = tasks.filter(t => (t.tags || []).includes(tag.id) && !t.completed).length;
+        const uncompletedCount = tasks.filter(t => (t.tags || []).includes(tag.id) && !t.completed && !t.deletedAt).length;
         const isActive = currentTagIds && currentTagIds.includes(tag.id);
         const btn = document.createElement('button');
         btn.id = `sidebar-tag-${tag.id}`;
@@ -1770,8 +1771,8 @@ function renderFilters() {
             ? resolveListSelectionSet(filter.conditions, listSetDefs)
             : null;
         const uncompletedCount = tasks.filter(t => {
-            // 简单计数：检查任务是否满足过滤条件
-            return !t.completed && matchFilterConditions(t, filter, filterListSet);
+            // 简单计数：检查任务是否满足过滤条件（FR-02：回收站任务不计入）
+            return !t.deletedAt && !t.completed && matchFilterConditions(t, filter, filterListSet);
         }).length;
 
         const btn = document.createElement('button');

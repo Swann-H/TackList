@@ -510,14 +510,35 @@ function executeCommandPalette() {
         const list = getCommandPaletteTemplateList(q);
         if (list.length === 0) { showToast('没有匹配的任务模板', 'info'); return; }
         closeCommandPalette();
-        createTaskFromTemplate(list[0]);
+        _openCommandCreatedTaskDetail(createTaskFromTemplate(list[0]));
         return;
     }
 
     // 快速创建模式
     const parsed = parseNLPInput(value);
-    createTaskFromNLP(parsed);
+    const newTask = createTaskFromNLP(parsed);
     closeCommandPalette();
+    _openCommandCreatedTaskDetail(newTask);
+}
+
+// 命令面板添加任务成功后，按「添加任务后打开任务详情」开关与当前界面决定是否呼出右栏详情。
+// 仅任务相关主视图（VIEW_ORDER_DEFAULT 六视图）生效；番茄专注页、摘要/倒计时/节假日、
+// 回收站、日历同步、模板/联系人管理与设置弹窗等非任务主界面一律不打断。
+function _openCommandCreatedTaskDetail(task) {
+    const taskId = task && task.id;
+    if (!taskId) return;
+    if (typeof settings !== 'undefined' && settings.cmdOpenDetailAfterCreate === false) return;
+    if (typeof currentView === 'undefined' || typeof VIEW_ORDER_DEFAULT === 'undefined'
+        || VIEW_ORDER_DEFAULT.indexOf(currentView) === -1) return;
+    const hiddenOverlays = ['pomodoro-page', 'pomodoro-stats-page', 'settings-modal'];
+    for (const id of hiddenOverlays) {
+        const el = document.getElementById(id);
+        if (el && !el.classList.contains('hidden')) return;
+    }
+    const mainContent = document.getElementById('main-content');
+    if (mainContent && mainContent.classList.contains('hidden')) return;
+    if (typeof closePlanPanel === 'function') closePlanPanel();
+    if (typeof openTaskDetailPanel === 'function') openTaskDetailPanel(taskId, false, false);
 }
 
 // ==================== 候选面板（仿输入法候选词：~清单 / #标签）====================
@@ -836,7 +857,7 @@ function applyCommandPaletteCandidate(idx) {
             .find(function (t) { return t.id === it.tplId || t.name === it.name; });
         if (tpl && typeof createTaskFromTemplate === 'function') {
             closeCommandPalette();
-            createTaskFromTemplate(tpl);
+            _openCommandCreatedTaskDetail(createTaskFromTemplate(tpl));
         }
         return;
     }
@@ -1029,7 +1050,7 @@ function armPreviousCommandPaletteToken() {
 // FR-09 `*` 模板列表：直接复用「从模板创建」的卡片（备注 + 子任务 + 信息行）
 function _cmdTemplateRowHTML(tpl) {
     if (typeof _templatePickerRowHTML !== 'function') return '';
-    const onclick = "closeCommandPalette(); createTaskFromTemplateById('" + _jsStr(tpl.id) + "')";
+    const onclick = "closeCommandPalette(); _openCommandCreatedTaskDetail(createTaskFromTemplateById('" + _jsStr(tpl.id) + "'))";
     return _templatePickerRowHTML(tpl, { rowClass: 'cmd-tpl-row', onclick: onclick });
 }
 
@@ -1546,7 +1567,7 @@ function _renderSearchRow(task, idx, keywords) {
                     ${focusMinutes > 0 ? `<span class="flex items-center gap-1"><i class="fas fa-stopwatch text-red-400"></i>${formatFocusMinutes(focusMinutes)}</span>` : ''}
                     ${listName ? `<span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background-color: ${listColor}"></span><span class="hidden sm:inline">${listName}</span></span>` : ''}
                 </div>
-                ${timeDisplay ? `<span class="flex-shrink-0 text-xs ${timeTextClass} whitespace-nowrap" style="min-width: 50px; text-align: right;"><i class="fas fa-clock mr-1"></i>${timeDisplay}</span>` : ''}
+                ${timeDisplay ? `<span class="flex-shrink-0 text-xs ${timeTextClass} whitespace-nowrap" style="text-align: right;">${timeDisplay}</span>` : ''}
             </div>
         </div>`;
 }
@@ -3059,11 +3080,11 @@ function renderNLPPreview(parsed) {
 
     // 优先级预览
     if (parsed.important && parsed.urgent) {
-        parts.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 tone-soft-red rounded text-xs"><i class="fas fa-exclamation-triangle"></i>重要且紧急</span>`);
+        parts.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 tone-soft-red rounded text-xs"><i class="fas fa-gavel"></i>重要且紧急</span>`);
     } else if (parsed.important) {
         parts.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 accent-chip rounded text-xs"><i class="fas fa-star"></i>重要不紧急</span>`);
     } else if (parsed.urgent) {
-        parts.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 tone-soft-yellow rounded text-xs"><i class="fas fa-clock"></i>紧急不重要</span>`);
+        parts.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 tone-soft-yellow rounded text-xs"><i class="fas fa-bolt"></i>紧急不重要</span>`);
     }
 
     const tagsHtml = parts.length > 0 ? `<div class="flex flex-wrap gap-1.5 mb-2">${parts.join('')}</div>` : '';
@@ -3168,6 +3189,7 @@ function createTaskFromNLP(parsed) {
 
     // 双行消息提示：第1行「添加任务成功 · SUCCESS」，第2行"任务标题（任务时间）"
     showToast(buildTaskToastMessage(newTask), 'success', null, { line1: '添加任务成功' });
+    return newTask;
 }
 
 // ==================== 快捷键系统 ====================
